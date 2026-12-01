@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/putuandy/claude-opencode-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/putuandy/claude-opencode-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
+[![Bun](https://img.shields.io/badge/bun-%3E%3D1.3-black.svg)](https://bun.sh)
 
 An MCP server that lets **Claude Code delegate software-engineering tasks to
 OpenCode agents** — DeepSeek by default — while keeping every agent inside the
@@ -70,18 +70,22 @@ editing and test execution. The bridge is deliberately thin.
 
 | Component | Version |
 | --- | --- |
-| Node.js | 20 or newer |
+| [Bun](https://bun.sh) | 1.3 or newer |
 | [Claude Code](https://docs.claude.com/en/docs/claude-code) | recent 2.x |
 | [OpenCode](https://opencode.ai) | 2.x (tested against 2.4.3) |
 | Model provider | DeepSeek by default; any provider OpenCode supports |
 
+The bridge itself runs on Bun. Node 24 is only needed if you install the
+optional `@opencode/cli` dependency, whose postinstall script uses Node; the
+official OpenCode installer does not require it.
+
 ## Install
 
 ```bash
-npm install -g claude-opencode-mcp
+bun add -g claude-opencode-mcp
 ```
 
-or run it on demand with `npx -y claude-opencode-mcp` (recommended for
+or run it on demand with `bunx claude-opencode-mcp` (recommended for
 `.mcp.json`).
 
 The bridge can also use an OpenCode installation from `PATH`, from
@@ -93,9 +97,9 @@ The bridge can also use an OpenCode installation from `PATH`, from
 ```bash
 git clone https://github.com/putuandy/claude-opencode-mcp.git
 cd claude-opencode-mcp
-npm install
-npm run build
-npm install -g .
+bun install
+bun run build
+bun add -g .
 ```
 
 ## Claude Code setup
@@ -108,8 +112,8 @@ Create `.mcp.json` in your project root:
 {
   "mcpServers": {
     "opencode": {
-      "command": "npx",
-      "args": ["-y", "claude-opencode-mcp"],
+      "command": "bunx",
+      "args": ["claude-opencode-mcp"],
       "type": "stdio",
       "timeout": 600000
     }
@@ -125,13 +129,13 @@ two minutes, which is fine — the result arrives when the run finishes.
 ### Option B — `claude mcp add`
 
 ```bash
-claude mcp add opencode --scope project -- npx -y claude-opencode-mcp
+claude mcp add opencode --scope project -- bunx claude-opencode-mcp
 ```
 
 Or for one machine only:
 
 ```bash
-claude mcp add opencode --scope user -- npx -y claude-opencode-mcp
+claude mcp add opencode --scope user -- bunx claude-opencode-mcp
 ```
 
 Verify:
@@ -476,18 +480,18 @@ More: [docs/troubleshooting.md](docs/troubleshooting.md).
 ## Development
 
 ```bash
-npm install
-npm run lint        # Biome
-npm run typecheck
-npm test            # unit + integration (no OpenCode needed)
-npm run build
+bun install
+bun run lint        # Biome
+bun run typecheck
+bun run test        # unit + integration (no OpenCode needed)
+bun run build
 ```
 
 Real end-to-end tests need an OpenCode install with DeepSeek authenticated:
 
 ```bash
-npm run test:e2e                                  # checkpoints: workspace, agents, sessions, diff, abort, stdio
-CLAUDE_OPENCODE_E2E_WORKFLOW=1 npm run test:e2e   # full researcher → coder → reviewer → tester workflow
+bun run test:e2e                                  # checkpoints: workspace, agents, sessions, diff, abort, stdio
+CLAUDE_OPENCODE_E2E_WORKFLOW=1 bun run test:e2e   # full researcher → coder → reviewer → tester workflow
 ```
 
 Layout:

@@ -9,8 +9,8 @@ Thanks for your interest in `claude-opencode-mcp`! Full guidelines live in
 ```bash
 git clone https://github.com/putuandy/claude-opencode-mcp.git
 cd claude-opencode-mcp
-npm install
-npm run lint && npm run typecheck && npm test && npm run build
+bun install
+bun run lint && bun run typecheck && bun run test && bun run build
 ```
 
 ## Before you open a pull request
@@ -23,7 +23,7 @@ npm run lint && npm run typecheck && npm test && npm run build
 - Run the gate above and, for integration changes, the real E2E suite:
 
   ```bash
-  npm run test:e2e   # requires OpenCode + an authenticated provider
+  bun run test:e2e   # requires OpenCode + an authenticated provider
   ```
 
 ## Commit messages

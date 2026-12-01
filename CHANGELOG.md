@@ -38,6 +38,11 @@ with an explicit error.
   before delegating.
 - **Packaging.** The optional CLI dependency is now `@opencode/cli` (bins
   `opencode`/`opencode2`), not `opencode-ai`.
+- **Runtime.** The bridge runs on Bun 1.3+ (Linux/macOS): the executable uses a
+  Bun shebang, `bunx` replaces `npx` in the MCP setup, `bun.lock` replaces the
+  npm lockfile, and the test suite uses `bun:test` instead of Vitest. CI is a
+  single Ubuntu job that keeps Node 24 only for the optional `@opencode/cli`
+  postinstall.
 
 ### Fixed
 

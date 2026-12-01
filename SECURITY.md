@@ -10,6 +10,9 @@ disclosure.
 | --- | --- |
 | 2.x | Yes |
 | 1.x | No (superseded by the OpenCode 2 migration) |
+
+The supported runtime is Bun 1.3+ on Linux and macOS. Node 24 is only needed
+for the optional `@opencode/cli` postinstall.
 | < 1.0 | No |
 
 ## Reporting a vulnerability

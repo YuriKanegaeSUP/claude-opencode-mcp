@@ -119,7 +119,7 @@ again.
 claude-opencode-mcp --version
 claude-opencode init          # validates binary, provider, workspace, MCP config
 claude mcp list               # shows connection health
-node dist/index.js --version
+bun dist/index.js --version
 ```
 
 When reporting a bug, include the `request_id` from the error payload and the

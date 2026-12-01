@@ -10,8 +10,8 @@ Create `.mcp.json` at your project root:
 {
   "mcpServers": {
     "opencode": {
-      "command": "npx",
-      "args": ["-y", "claude-opencode-mcp"],
+      "command": "bunx",
+      "args": ["claude-opencode-mcp"],
       "type": "stdio",
       "timeout": 600000
     }
@@ -26,34 +26,34 @@ an interactive session. Commit `.mcp.json` to share the setup with your team.
 
 ```bash
 # project scope (writes/updates .mcp.json)
-claude mcp add opencode --scope project -- npx -y claude-opencode-mcp
+claude mcp add opencode --scope project -- bunx claude-opencode-mcp
 
 # user scope (all projects, private to you)
-claude mcp add opencode --scope user -- npx -y claude-opencode-mcp
+claude mcp add opencode --scope user -- bunx claude-opencode-mcp
 ```
 
 The `--` separator is required: everything after it is the command Claude Code
 runs.
 
-### Global install without npx
+### Global install without bunx
 
 ```bash
-npm install -g claude-opencode-mcp
+bun add -g claude-opencode-mcp
 claude mcp add opencode --scope user -- claude-opencode-mcp
 ```
 
 For a local checkout:
 
 ```bash
-npm install && npm run build
-claude mcp add opencode --scope local -- node /absolute/path/to/dist/index.js
+bun install && bun run build
+claude mcp add opencode --scope local -- bun /absolute/path/to/dist/index.js
 ```
 
 ## Verify
 
 ```bash
 claude mcp list
-# opencode: npx -y claude-opencode-mcp - ✔ Connected
+# opencode: bunx claude-opencode-mcp - ✔ Connected
 ```
 
 Inside Claude Code, `/mcp` shows the server and the seven tools with the

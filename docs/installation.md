@@ -2,28 +2,31 @@
 
 ## Requirements
 
-- Node.js 20 or newer
+- Bun 1.3 or newer
 - Claude Code (2.x)
 - OpenCode 2.x
 - A model provider authenticated in OpenCode (DeepSeek by default)
+
+Node 24 is only needed for the optional `@opencode/cli` postinstall; the bridge
+itself runs on Bun.
 
 ## Install the bridge
 
 Globally:
 
 ```bash
-npm install -g claude-opencode-mcp
+bun add -g claude-opencode-mcp
 claude-opencode-mcp --version
 ```
 
-Or use `npx` in the Claude Code configuration (no global install):
+Or use `bunx` in the Claude Code configuration (no global install):
 
 ```json
 {
   "mcpServers": {
     "opencode": {
-      "command": "npx",
-      "args": ["-y", "claude-opencode-mcp"],
+      "command": "bunx",
+      "args": ["claude-opencode-mcp"],
       "type": "stdio",
       "timeout": 600000
     }
