@@ -1,9 +1,10 @@
-import type { AssistantMessage, Message, OpencodeClient, Part } from "@opencode-ai/sdk";
+import type { SessionMessageAssistant, SessionMessageInfo } from "@opencode/client";
 import type { ResolvedConfig } from "../config/config.js";
 import { BridgeError } from "../errors.js";
 import type { RunProgress, RunResult } from "../types/index.js";
 import type { Logger } from "../util/logger.js";
 import { extractFindings, stripAnsi } from "../util/text.js";
+import { locationOf, type WorkspaceClient } from "./client.js";
 
 export interface ModelRef {
   providerID: string;
@@ -26,48 +27,63 @@ export function formatModelRef(ref: ModelRef | null): string | null {
   return ref ? `${ref.providerID}/${ref.modelID}` : null;
 }
 
+/** OpenCode 2 names the model field `id` rather than `modelID`. */
+export function apiModelRef(ref: ModelRef): { providerID: string; id: string } {
+  return { providerID: ref.providerID, id: ref.modelID };
+}
+
 /**
  * Resolve which model a delegated run should use.
  *
  * Priority: explicit request > bridge configuration > provider default from
- * the running OpenCode instance. Nothing is hard-coded to DeepSeek: the
- * provider comes from `defaults.provider`.
+ * the running OpenCode instance. V2 resolves the default through
+ * `GET /api/model/default`, which can be empty until the location finishes
+ * loading its configuration.
  */
 export async function resolveModel(
-  client: OpencodeClient,
+  client: WorkspaceClient,
   config: ResolvedConfig,
   requested?: string | null,
 ): Promise<ModelRef | null> {
   const raw = requested?.trim() ? requested.trim() : config.defaults.model;
   if (raw) return parseModelRef(raw, config.defaults.provider);
 
-  let defaults: Record<string, string> = {};
-  try {
-    const result = await client.config.providers();
-    defaults = result.data?.default ?? {};
-  } catch {
-    defaults = {};
+  const deadline = Date.now() + 15_000;
+  let lastError: unknown = null;
+  while (Date.now() < deadline) {
+    try {
+      const result = await client.api.model.default({ location: locationOf(client) });
+      const info = result.data;
+      if (info) {
+        return { providerID: info.providerID, modelID: info.modelID || info.id };
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await delay(300);
   }
-  const modelID = defaults[config.defaults.provider];
-  if (modelID) {
-    return { providerID: config.defaults.provider, modelID };
-  }
+
   throw new BridgeError(
     "MODEL_NOT_AVAILABLE",
     [
       `No default model is available for provider "${config.defaults.provider}".`,
-      'Set `defaults.model` (for example "deepseek/deepseek-v4-pro") in the bridge config,',
+      'Set `defaults.model` (for example "deepseek/deepseek-v4-flash") in the bridge config,',
       "or configure a default model in OpenCode, or pass `model` to delegate_task.",
     ].join(" "),
-    { details: { provider: config.defaults.provider, availableDefaults: defaults } },
+    {
+      details: {
+        provider: config.defaults.provider,
+        error: lastError instanceof Error ? lastError.message : undefined,
+      },
+      ...(lastError !== null ? { cause: lastError } : {}),
+    },
   );
 }
 
-export function assistantText(parts: Part[] | undefined): string {
-  if (!parts) return "";
-  return parts
-    .filter((part): part is Extract<Part, { type: "text" }> => part.type === "text")
-    .filter((part) => !part.synthetic && !part.ignored)
+export function assistantText(content: SessionMessageAssistant["content"] | undefined): string {
+  if (!content) return "";
+  return content
+    .filter((part): part is Extract<typeof part, { type: "text" }> => part.type === "text")
     .map((part) => part.text)
     .join("\n\n")
     .trim();
@@ -79,19 +95,64 @@ interface RunErrorInfo {
   details?: Record<string, unknown>;
 }
 
+interface ErrorRecord {
+  name?: string;
+  _tag?: string;
+  type?: string;
+  message?: string;
+  providerID?: string;
+  reason?: string;
+  status?: number;
+  retryAfterMs?: number;
+  response?: { body?: string };
+}
+
+function errorTag(error: unknown): { tag: string; data: ErrorRecord } {
+  const data = (error ?? {}) as ErrorRecord;
+  return { tag: data._tag ?? data.name ?? data.type ?? "UnknownError", data };
+}
+
 export function describeError(error: unknown): RunErrorInfo {
-  const record = error as { name?: string; data?: Record<string, unknown> } | null;
-  const name = record?.name ?? "UnknownError";
-  const data = record?.data ?? {};
-  switch (name) {
-    case "ProviderAuthError":
+  const { tag, data } = errorTag(error);
+  switch (tag) {
+    case "ProviderRequestError":
+      return {
+        code: data.reason === "authentication" ? "OPENCODE_ERROR" : "AGENT_EXECUTION_FAILED",
+        message: `Provider ${data.providerID ?? "request"} error${
+          data.reason ? ` (${data.reason})` : ""
+        }: ${data.message ?? "unknown error"}`,
+        details: {
+          providerID: data.providerID,
+          reason: data.reason,
+          statusCode: data.status,
+          retryAfterMs: data.retryAfterMs,
+        },
+      };
+    case "UnauthorizedError":
       return {
         code: "OPENCODE_ERROR",
-        message: `Provider authentication failed for ${String(data.providerID ?? "provider")}: ${String(
-          data.message ?? "unknown error",
-        )}`,
+        message: "OpenCode rejected the bridge credentials.",
+      };
+    case "SessionNotFoundError":
+      return {
+        code: "OPENCODE_SESSION_NOT_FOUND",
+        message: data.message ?? "The OpenCode session no longer exists.",
+      };
+    case "SessionBusyError":
+      return {
+        code: "AGENT_EXECUTION_FAILED",
+        message: data.message ?? "The OpenCode session is already running.",
+      };
+    case "UnsupportedModelError":
+    case "ModelNotFoundError":
+    case "ProviderNotFoundError":
+      return {
+        code: "MODEL_NOT_AVAILABLE",
+        message: data.message ?? "The selected model is not available.",
         details: { providerID: data.providerID },
       };
+    case "aborted":
+    case "AbortedError":
     case "MessageAbortedError":
       return { code: "AGENT_ABORTED", message: "The delegated run was aborted." };
     case "MessageOutputLengthError":
@@ -99,47 +160,48 @@ export function describeError(error: unknown): RunErrorInfo {
         code: "AGENT_EXECUTION_FAILED",
         message: "The model hit its output length limit before finishing.",
       };
-    case "APIError":
-    case "ApiError":
+    case "InvalidRequestError":
       return {
         code: "AGENT_EXECUTION_FAILED",
-        message: String(data.message ?? "The model provider returned an error."),
-        details: {
-          statusCode: data.statusCode,
-          responseBody:
-            typeof data.responseBody === "string" ? data.responseBody.slice(0, 2000) : undefined,
-          isRetryable: data.isRetryable,
-        },
+        message: data.message ?? "OpenCode rejected the request.",
       };
-    case "NotFoundError":
-    case "notFound":
+    case "Transport":
+    case "UnexpectedStatus":
       return {
-        code: "OPENCODE_SESSION_NOT_FOUND",
-        message: String(data.message ?? "The OpenCode session no longer exists."),
+        code: "OPENCODE_UNAVAILABLE",
+        message: `OpenCode request failed: ${data.message ?? tag}`,
+        details: { statusCode: data.status },
       };
     default:
       return {
         code: "AGENT_EXECUTION_FAILED",
-        message: String(data.message ?? "The delegated run failed."),
-        details: { name },
+        message: data.message ?? "The delegated run failed.",
+        details: { type: tag },
       };
   }
 }
 
-async function latestActivity(client: OpencodeClient, sessionId: string): Promise<string | null> {
+interface MessageTimes {
+  time?: { created?: number };
+}
+
+function createdOf(message: SessionMessageInfo): number {
+  return (message as unknown as MessageTimes).time?.created ?? 0;
+}
+
+async function latestActivity(client: WorkspaceClient, sessionId: string): Promise<string | null> {
   try {
-    const result = await client.session.messages({ path: { id: sessionId }, query: { limit: 5 } });
-    const messages = result.data ?? [];
-    const last = messages[messages.length - 1];
-    if (!last) return null;
-    const parts = last.parts ?? [];
-    for (let index = parts.length - 1; index >= 0; index -= 1) {
-      const part = parts[index];
+    const result = await client.api.message.list({
+      sessionID: sessionId,
+      limit: 5,
+      order: "desc",
+    });
+    const last = result.data.find((message) => message.type !== "idle");
+    if (last?.type !== "assistant") return null;
+    for (let index = last.content.length - 1; index >= 0; index -= 1) {
+      const part = last.content[index];
       if (!part) continue;
-      if (part.type === "tool") {
-        const status = part.state && "status" in part.state ? part.state.status : "running";
-        return `${status === "running" ? "running" : status} ${part.tool}`;
-      }
+      if (part.type === "tool") return `${part.state.status} ${part.name}`;
       if (part.type === "reasoning") return "reasoning";
       if (part.type === "text") return "writing response";
     }
@@ -150,10 +212,8 @@ async function latestActivity(client: OpencodeClient, sessionId: string): Promis
 }
 
 export interface RunPromptInput {
-  client: OpencodeClient;
+  client: WorkspaceClient;
   sessionId: string;
-  agent: string;
-  model: ModelRef | null;
   text: string;
   timeoutMs: number;
   onProgress?: (progress: RunProgress) => void | Promise<void>;
@@ -167,20 +227,14 @@ const ACCEPTANCE_GRACE_MS = 20_000;
 /** How long an idle session may stay between tool calls before we call it stalled. */
 const IDLE_STALL_MS = 20_000;
 
-interface CompletedAssistant {
-  info: AssistantMessage;
-  parts: Part[];
-}
-
-type SessionMessages = Array<{ info: Message; parts: Part[] }>;
-
-function messagesAfterBaseline(
-  messages: SessionMessages,
-  baselineId: string | null,
-): SessionMessages {
-  if (!baselineId) return messages;
-  const index = messages.findIndex((message) => message.info.id === baselineId);
-  return index >= 0 ? messages.slice(index + 1) : messages;
+function messagesAfter(
+  messages: SessionMessageInfo[],
+  baselineIds: ReadonlySet<string>,
+  startedAt: number,
+): SessionMessageInfo[] {
+  return messages.filter(
+    (message) => !baselineIds.has(message.id) && createdOf(message) >= startedAt,
+  );
 }
 
 /**
@@ -189,19 +243,17 @@ function messagesAfterBaseline(
  * message. Only a message whose `finish` is anything else (or that carries an
  * error) marks the end of the whole run.
  */
-function isTerminalAssistant(message: { info: AssistantMessage }): boolean {
-  if (message.info.error) return true;
-  if (typeof message.info.time.completed !== "number") return false;
-  return message.info.finish !== "tool-calls";
+function isTerminalAssistant(message: SessionMessageAssistant): boolean {
+  if (message.error) return true;
+  if (typeof message.time.completed !== "number") return false;
+  return message.finish !== "tool-calls";
 }
 
-function lastAssistant(
-  messages: SessionMessages,
-): { info: AssistantMessage; parts: Part[] } | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.info.role !== "assistant") continue;
-    return { info: message.info, parts: message.parts ?? [] };
+function newestAssistant(messages: SessionMessageInfo[]): SessionMessageAssistant | null {
+  // `message.list` is newest-first (`order: "desc"`).
+  for (const message of messages) {
+    if (message.type !== "assistant") continue;
+    return message;
   }
   return null;
 }
@@ -209,12 +261,10 @@ function lastAssistant(
 /**
  * Run a prompt to completion.
  *
- * The prompt is sent with `prompt_async` and the session is polled, instead of
- * holding a synchronous HTTP request open for the whole run. Node's fetch
- * (undici) aborts requests that take longer than five minutes to produce
- * response headers, which made every long delegation fail with
- * `fetch failed`; async + polling removes that ceiling entirely and keeps
- * cancellation and progress reporting responsive.
+ * V2 `session.prompt` queues the message and returns immediately; the session
+ * is polled until a terminal assistant message appears. Polling keeps the
+ * bridge free of Node's five-minute fetch-header timeout and keeps
+ * cancellation/progress responsive.
  */
 export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
   const startedAt = Date.now();
@@ -228,7 +278,9 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
 
   const abortSession = async (): Promise<void> => {
     try {
-      await input.client.session.abort({ path: { id: input.sessionId } });
+      await input.client.api.session.interrupt({
+        sessionID: input.sessionId,
+      });
     } catch {
       // best effort
     }
@@ -270,46 +322,32 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     input.signal?.removeEventListener("abort", onSignalAbort);
   };
 
-  const body = {
-    agent: input.agent,
-    parts: [{ type: "text" as const, text: input.text }],
-    ...(input.model ? { model: input.model } : {}),
-  };
-
-  // Remember where the conversation was so completion detection ignores older
-  // assistant messages.
-  let baselineMessageId: string | null = null;
+  // Remember which messages already existed so completion detection ignores
+  // older assistant messages even if the list window covers previous runs.
+  let baselineIds: Set<string> = new Set();
   try {
-    const before = await input.client.session.messages({
-      path: { id: input.sessionId },
-      query: { limit: 5 },
+    const before = await input.client.api.message.list({
+      sessionID: input.sessionId,
+      limit: 50,
+      order: "desc",
     });
-    baselineMessageId = before.data?.at(-1)?.info.id ?? null;
+    baselineIds = new Set(before.data.map((message) => message.id));
   } catch {
-    baselineMessageId = null;
+    baselineIds = new Set();
   }
 
   try {
-    const sent = await input.client.session.promptAsync({
-      path: { id: input.sessionId },
-      body,
+    await input.client.api.session.prompt({
+      sessionID: input.sessionId,
+      text: input.text,
     });
-    if (sent.error) {
-      const mapped = describeError(sent.error);
-      cleanup();
-      return failedResult(mapped, Date.now() - startedAt);
-    }
   } catch (error) {
     cleanup();
     if (input.signal?.aborted) {
       throw new BridgeError("AGENT_ABORTED", "Delegated run was cancelled by the caller.");
     }
     if (error instanceof BridgeError) throw error;
-    throw new BridgeError(
-      "OPENCODE_UNAVAILABLE",
-      `OpenCode request failed: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error, retryable: true },
-    );
+    return failedResult(describeError(error), Date.now() - startedAt);
   }
 
   const outcome = await new Promise<RunOutcome>((resolve) => {
@@ -325,16 +363,16 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
       if (settled) return;
       const elapsed = Date.now() - startedAt;
 
-      let statusType: string | null = null;
+      let busy = false;
       try {
-        const statusResult = await input.client.session.status();
-        statusType = statusResult.data?.[input.sessionId]?.type ?? null;
-        if (statusType === "busy" || statusType === "retry") sawActivity = true;
+        const statuses = await input.client.api.session.active();
+        busy = statuses[input.sessionId]?.type === "running";
+        if (busy) sawActivity = true;
       } catch {
         // keep polling; a transient failure should not kill the run
       }
 
-      let message = statusType === "retry" ? "retrying after provider error" : "working…";
+      let message = "working…";
       try {
         const activity = await latestActivity(input.client, input.sessionId);
         if (activity) {
@@ -347,20 +385,21 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
       await emit({ progress: Math.min(90, 5 + Math.floor(elapsed / 1000)), message });
       if (settled) return;
 
-      let messages: SessionMessages = [];
+      let messages: SessionMessageInfo[] = [];
       try {
-        const result = await input.client.session.messages({
-          path: { id: input.sessionId },
-          query: { limit: 20 },
+        const result = await input.client.api.message.list({
+          sessionID: input.sessionId,
+          limit: 50,
+          order: "desc",
         });
-        messages = (result.data ?? []) as SessionMessages;
+        messages = result.data;
       } catch {
         return;
       }
 
-      const fresh = messagesAfterBaseline(messages, baselineMessageId);
+      const fresh = messagesAfter(messages, baselineIds, startedAt);
       if (fresh.length > 0) sawActivity = true;
-      const newest = lastAssistant(fresh);
+      const newest = newestAssistant(fresh);
 
       if (newest && isTerminalAssistant(newest)) {
         settle({ kind: "done", message: newest });
@@ -369,7 +408,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
 
       // A session that stays idle between tool calls has stalled: OpenCode was
       // interrupted or crashed without producing a final message.
-      if (newest?.info.finish === "tool-calls" && statusType === null) {
+      if (newest?.finish === "tool-calls" && !busy) {
         idleSince ??= Date.now();
         if (Date.now() - idleSince > IDLE_STALL_MS) {
           settle({ kind: "stalled" });
@@ -379,8 +418,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
         idleSince = null;
       }
 
-      const nothingNew = baselineMessageId === null ? messages.length === 0 : fresh.length === 0;
-      if (!sawActivity && nothingNew && elapsed > ACCEPTANCE_GRACE_MS) {
+      if (!sawActivity && fresh.length === 0 && elapsed > ACCEPTANCE_GRACE_MS) {
         settle({ kind: "not-accepted" });
       }
     };
@@ -435,19 +473,19 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     );
   }
 
-  const { info, parts } = outcome.message;
-  if (info.error) {
-    const mapped = describeError(info.error);
+  const message = outcome.message;
+  if (message.error) {
+    const mapped = describeError(message.error);
     if (mapped.code === "AGENT_ABORTED" && abortedByCaller) {
       throw new BridgeError("AGENT_ABORTED", "Delegated run was cancelled by the caller.");
     }
     return {
       ...failedResult(mapped, durationMs),
-      ...(info.id ? { messageID: info.id } : {}),
+      ...(message.id ? { messageID: message.id } : {}),
     };
   }
 
-  let summary = stripAnsi(assistantText(parts));
+  let summary = stripAnsi(assistantText(message.content));
   if (!summary) {
     summary = await fallbackLatestText(input.client, input.sessionId);
   }
@@ -459,13 +497,13 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     summary,
     findings: extractFindings(summary),
     durationMs,
-    ...(info.id ? { messageID: info.id } : {}),
+    ...(message.id ? { messageID: message.id } : {}),
     truncated: false,
   };
 }
 
 type RunOutcome =
-  | { kind: "done"; message: CompletedAssistant }
+  | { kind: "done"; message: SessionMessageAssistant }
   | { kind: "timeout" }
   | { kind: "aborted" }
   | { kind: "not-accepted" }
@@ -486,18 +524,24 @@ function failedResult(mapped: RunErrorInfo, durationMs: number): RunResult {
   };
 }
 
-async function fallbackLatestText(client: OpencodeClient, sessionId: string): Promise<string> {
+async function fallbackLatestText(client: WorkspaceClient, sessionId: string): Promise<string> {
   try {
-    const result = await client.session.messages({ path: { id: sessionId }, query: { limit: 10 } });
-    const messages = result.data ?? [];
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index];
-      if (message?.info.role !== "assistant") continue;
-      const text = assistantText(message.parts);
+    const result = await client.api.message.list({
+      sessionID: sessionId,
+      limit: 10,
+      order: "desc",
+    });
+    for (const message of result.data) {
+      if (message.type !== "assistant") continue;
+      const text = assistantText(message.content);
       if (text) return stripAnsi(text);
     }
   } catch {
     // ignored
   }
   return "";
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

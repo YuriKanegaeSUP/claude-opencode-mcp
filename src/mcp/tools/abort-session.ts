@@ -1,6 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { BridgeError } from "../../errors.js";
 import { requestId } from "../../util/text.js";
 import type { AppContext } from "../execute.js";
 import { assertSession } from "../execute.js";
@@ -36,16 +35,10 @@ export function registerAbortSession(server: McpServer, ctx: AppContext): void {
           });
         }
 
-        const result = await client.session.abort({ path: { id: session.id } });
-        if (result.error) {
-          throw new BridgeError(
-            "OPENCODE_ERROR",
-            `OpenCode refused to abort the session: ${JSON.stringify(result.error)}`,
-          );
-        }
+        const result = await client.api.session.interrupt({ sessionID: session.id });
         ctx.registry.setStatus(session.id, "aborted");
         ctx.logger.info("aborted delegated session", { session_id: session.id });
-        return jsonResult({ session_id: session.id, aborted: Boolean(result.data) });
+        return jsonResult({ session_id: session.id, aborted: Boolean(result.interrupted) });
       } catch (error) {
         ctx.logger.error("abort_session failed", {
           request_id: rid,

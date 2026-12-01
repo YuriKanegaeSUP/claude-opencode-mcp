@@ -37,17 +37,18 @@ export function registerGetSession(server: McpServer, ctx: AppContext): void {
           live = true;
           serverVersion = ctx.manager.getExistingServerVersion(session.cwd);
           try {
-            const sessionResult = await client.session.get({ path: { id: session.id } });
-            if (sessionResult.error) {
+            await client.api.session.get({ sessionID: session.id });
+            const active = await client.api.session.active();
+            liveStatus = active[session.id] ? "running" : "idle";
+          } catch (error) {
+            if (error instanceof BridgeError) throw error;
+            const record = error as { _tag?: string; name?: string } | null;
+            if ((record?._tag ?? record?.name) === "SessionNotFoundError") {
               throw new BridgeError(
                 "OPENCODE_SESSION_NOT_FOUND",
                 `OpenCode no longer knows session ${session.id}.`,
               );
             }
-            const statuses = await client.session.status();
-            liveStatus = statuses.data?.[session.id]?.type ?? "idle";
-          } catch (error) {
-            if (error instanceof BridgeError) throw error;
             ctx.logger.debug("could not fetch live session status", {
               session_id: session.id,
               error: error instanceof Error ? error.message : String(error),

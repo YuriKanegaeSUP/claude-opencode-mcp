@@ -42,6 +42,7 @@ function overrideLines(override: TaskContextInput["override"]): string | null {
 function instructionLines(capabilities: ProfileCapabilities): string {
   const lines = [
     "- Work inside the specified workspace; do not read or write outside it.",
+    "- The read and edit tools deny `.env`, credential and private-key files. Do not try to bypass that with grep, shell or another tool.",
     "- Inspect additional files and directories whenever that helps the task.",
     "- Do not assume relevant code exists only under the supplied path hints.",
     "- Your final message is consumed by an orchestrating agent: be concise, factual and specific.",
