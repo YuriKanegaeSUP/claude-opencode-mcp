@@ -231,10 +231,10 @@ const IDLE_STALL_MS = 20_000;
 function messagesAfter(
   messages: SessionMessageInfo[],
   baselineIds: ReadonlySet<string>,
-  startedAt: number,
+  baselineCreatedAt: number,
 ): SessionMessageInfo[] {
   return messages.filter(
-    (message) => !baselineIds.has(message.id) && createdOf(message) >= startedAt,
+    (message) => !baselineIds.has(message.id) && createdOf(message) >= baselineCreatedAt,
   );
 }
 
@@ -325,7 +325,10 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
 
   // Remember which messages already existed so completion detection ignores
   // older assistant messages even if the list window covers previous runs.
+  // Use the server's own timestamp as the boundary (not the client clock):
+  // an external server may run on another machine with clock skew.
   let baselineIds: Set<string> = new Set();
+  let baselineCreatedAt = 0;
   try {
     const before = await input.client.api.message.list({
       sessionID: input.sessionId,
@@ -333,6 +336,8 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
       order: "desc",
     });
     baselineIds = new Set(before.data.map((message) => message.id));
+    const newest = before.data[0];
+    baselineCreatedAt = newest ? createdOf(newest) : 0;
   } catch {
     baselineIds = new Set();
   }
@@ -398,7 +403,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
         return;
       }
 
-      const fresh = messagesAfter(messages, baselineIds, startedAt);
+      const fresh = messagesAfter(messages, baselineIds, baselineCreatedAt);
       if (fresh.length > 0) sawActivity = true;
       const newest = newestAssistant(fresh);
 
