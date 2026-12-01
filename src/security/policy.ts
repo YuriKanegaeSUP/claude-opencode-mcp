@@ -1,5 +1,5 @@
 import type { SecurityConfig } from "../config/config.js";
-import type { PermissionAction, PermissionConfig, PermissionRule } from "../types/index.js";
+import type { PermissionAction, PermissionRule } from "../types/index.js";
 import { DEFAULT_SENSITIVE_PATTERNS, SENSITIVE_ALLOWLIST } from "./paths.js";
 
 export type AgentProfile = "read" | "review" | "edit" | "code" | "test";
@@ -26,71 +26,82 @@ export function profileForCapabilities(canEdit: boolean, canRunBash: boolean): A
   return "read";
 }
 
-function sensitiveFileRules(security: SecurityConfig): PermissionRule {
-  if (!security.protectEnvFiles) return "allow";
-  const rules: Record<string, PermissionAction> = { "*": "allow" };
-  for (const pattern of DEFAULT_SENSITIVE_PATTERNS) rules[pattern] = "deny";
-  for (const pattern of SENSITIVE_ALLOWLIST) rules[pattern] = "allow";
-  for (const pattern of security.extraProtectedPatterns ?? []) rules[pattern] = "deny";
+/**
+ * Rules that protect sensitive files for one action.
+ *
+ * V2 appends agent rules after global rules and the last matching rule wins,
+ * so this emits only the narrow denies/allowlist exceptions and never a broad
+ * `allow`. A broad allow would silently override the user's own global denies.
+ */
+function sensitiveFileRules(action: string, security: SecurityConfig): PermissionRule[] {
+  if (!security.protectEnvFiles) return [];
+  const rules: PermissionRule[] = [];
+  for (const pattern of DEFAULT_SENSITIVE_PATTERNS) {
+    rules.push({ action, resource: pattern, effect: "deny" });
+  }
+  for (const pattern of security.extraProtectedPatterns ?? []) {
+    rules.push({ action, resource: pattern, effect: "deny" });
+  }
+  // Allowlist exceptions must come after the deny patterns (last match wins).
+  for (const pattern of SENSITIVE_ALLOWLIST) {
+    rules.push({ action, resource: pattern, effect: "allow" });
+  }
   return rules;
 }
 
-function gitSafetyBashRules(security: SecurityConfig): Record<string, PermissionAction> {
-  const rules: Record<string, PermissionAction> = { "*": "allow" };
+function gitSafetyShellRules(security: SecurityConfig): PermissionRule[] {
+  const rules: PermissionRule[] = [];
   if (security.denyGitPush) {
-    rules["git push*"] = "deny";
-    rules["git -C * push*"] = "deny";
-    rules["git -c * push*"] = "deny";
+    for (const pattern of ["git push*", "git -C * push*", "git -c * push*"]) {
+      rules.push({ action: "shell", resource: pattern, effect: "deny" });
+    }
   }
   if (security.denyGitCommit) {
-    rules["git commit*"] = "deny";
-    rules["git -C * commit*"] = "deny";
-    rules["git -c * commit*"] = "deny";
+    for (const pattern of ["git commit*", "git -C * commit*", "git -c * commit*"]) {
+      rules.push({ action: "shell", resource: pattern, effect: "deny" });
+    }
   }
   return rules;
 }
 
 /**
- * Build the OpenCode permission config for an agent profile.
+ * Build the OpenCode 2 permission rules for an agent profile.
  *
- * `ask` is deliberately never emitted: the bridge is headless and an `ask`
- * rule would leave a delegated agent waiting for a human forever.
+ * The rules are ordered and only restrict behaviour; anything not matched is
+ * allowed by OpenCode's base policy. `ask` is deliberately never emitted: the
+ * bridge is headless and an `ask` rule would leave a delegated agent waiting
+ * for a human forever.
  */
-export function buildPermissions(
+export function buildPermissionRules(
   profile: AgentProfile,
   security: SecurityConfig,
-): PermissionConfig {
+): PermissionRule[] {
   const capabilities = PROFILE_CAPABILITIES[profile];
-  const externalDirectory: PermissionAction = security.externalDirectory ?? "deny";
-  const base: PermissionConfig = {
-    read: sensitiveFileRules(security),
-    glob: "allow",
-    grep: "allow",
-    list: "allow",
-    todowrite: "allow",
-    webfetch: "allow",
-    websearch: "allow",
-    lsp: "allow",
-    skill: "allow",
-    task: "deny",
-    question: "deny",
-    doom_loop: "deny",
-    external_directory: externalDirectory,
-  };
+  const rules: PermissionRule[] = [];
+
+  rules.push(...sensitiveFileRules("read", security));
 
   if (capabilities.canEdit) {
-    base.edit = sensitiveFileRules(security);
+    rules.push(...sensitiveFileRules("edit", security));
   } else {
-    base.edit = "deny";
+    rules.push({ action: "edit", resource: "*", effect: "deny" });
   }
 
   if (capabilities.canRunBash) {
-    base.bash = gitSafetyBashRules(security);
+    rules.push(...gitSafetyShellRules(security));
   } else {
-    base.bash = "deny";
+    rules.push({ action: "shell", resource: "*", effect: "deny" });
   }
 
-  return base;
+  rules.push({ action: "subagent", resource: "*", effect: "deny" });
+  rules.push({ action: "question", resource: "*", effect: "deny" });
+
+  const externalDirectory: PermissionAction = security.externalDirectory ?? "deny";
+  if (externalDirectory !== "allow") {
+    rules.push({ action: "external_directory", resource: "*", effect: externalDirectory });
+  }
+
+  return rules;
 }
 
 export function profileForAgent(name: string): AgentProfile | null {

@@ -6,13 +6,13 @@ import type { ResolvedConfig } from "../config/config.js";
 import { BridgeError } from "../errors.js";
 import {
   type AgentProfile,
-  buildPermissions,
+  buildPermissionRules,
   PROFILE_CAPABILITIES,
   type ProfileCapabilities,
   profileForAgent,
   profileForCapabilities,
 } from "../security/policy.js";
-import type { AgentDefinition, PermissionConfig } from "../types/index.js";
+import type { AgentDefinition, PermissionRule } from "../types/index.js";
 
 export const BUILTIN_AGENT_NAMES = [
   "deepseek-researcher",
@@ -120,7 +120,6 @@ async function readAgentFile(file: string, name: string): Promise<AgentDefinitio
         : `Delegated agent ${name}`,
     mode: normalizeMode(frontmatter.mode),
     prompt: body,
-    permission: {},
     model: typeof frontmatter.model === "string" ? frontmatter.model : null,
     ...(typeof frontmatter.temperature === "number"
       ? { temperature: frontmatter.temperature }
@@ -174,7 +173,6 @@ export async function loadProjectAgentDefinitions(cwd: string): Promise<AgentDef
           : `Project agent ${name}`,
       mode: normalizeMode(frontmatter.mode),
       prompt: body,
-      permission: {},
       model: typeof frontmatter.model === "string" ? frontmatter.model : null,
       ...(typeof frontmatter.temperature === "number"
         ? { temperature: frontmatter.temperature }
@@ -235,7 +233,6 @@ export function buildAgentDefinitions(input: BuildDefinitionsInput): AgentDefini
       description: override.description ?? `Delegated agent ${name}`,
       mode: "all",
       prompt: override.prompt ?? "You are a delegated software engineering agent.",
-      permission: {},
       model: null,
       source: "project",
     };
@@ -260,11 +257,11 @@ export function agentCapabilities(definition: AgentDefinition): ProfileCapabilit
   return PROFILE_CAPABILITIES[agentProfile(definition)];
 }
 
-export function agentPermissions(
+export function agentPermissionRules(
   definition: AgentDefinition,
   config: ResolvedConfig,
-): PermissionConfig {
-  return buildPermissions(agentProfile(definition), config.security);
+): PermissionRule[] {
+  return buildPermissionRules(agentProfile(definition), config.security);
 }
 
 /** Orchestrator-supplied per-call permission override. */
@@ -355,10 +352,9 @@ export function expandAgentVariants(definitions: AgentDefinition[]): AgentDefini
 export interface OpenCodeAgentEntry {
   description: string;
   mode: "primary" | "subagent" | "all";
-  prompt: string;
-  permission: PermissionConfig;
+  system: string;
+  permissions: PermissionRule[];
   model?: string;
-  temperature?: number;
 }
 
 export function toOpenCodeAgentConfig(
@@ -371,10 +367,9 @@ export function toOpenCodeAgentConfig(
     result[definition.name] = {
       description: definition.description,
       mode: definition.mode,
-      prompt: definition.prompt,
-      permission: agentPermissions(definition, config),
+      system: definition.prompt,
+      permissions: agentPermissionRules(definition, config),
       ...(model ? { model: normalizeModel(model, config) } : {}),
-      ...(definition.temperature !== undefined ? { temperature: definition.temperature } : {}),
     };
   }
   return result;
