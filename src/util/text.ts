@@ -31,7 +31,10 @@ export function oneLine(text: string, maxChars = 300): string {
   return collapsed.length > maxChars ? `${collapsed.slice(0, maxChars)}…` : collapsed;
 }
 
-const FINDINGS_HEADING = /^#{1,6}\s*(findings?|issues?|bugs?|risks?|problems?)\b.*$/im;
+const FINDINGS_TITLE = /^(findings?|issues?|bugs?|risks?|problems?)\b/i;
+// The coder agent reports open items under "## Follow-ups" as plain bullets.
+const FOLLOW_UPS_TITLE = /^follow[\s-]?ups?\b/i;
+const EMPTY_ITEM = /^(none|n\/a|nothing)\b/i;
 const ANY_HEADING = /^#{1,6}\s+(.+?)\s*$/gm;
 
 function sectionsFromMarkdown(text: string): Array<{ title: string; body: string }> {
@@ -50,19 +53,16 @@ function sectionsFromMarkdown(text: string): Array<{ title: string; body: string
 }
 
 export function extractFindings(text: string, maxFindings = 50): Finding[] {
-  if (!text) return [];
-  const sections = sectionsFromMarkdown(text);
-  const target = sections.find((section) =>
-    /^(findings?|issues?|bugs?|risks?|problems?)\b/i.test(section.title),
-  );
-  if (!target && !FINDINGS_HEADING.test(text)) return [];
-
   const findings: Finding[] = [];
-  for (const rawLine of (target ? target.body : "").split("\n")) {
-    const finding = parseFindingLine(rawLine);
-    if (!finding) continue;
-    findings.push(finding);
-    if (findings.length >= maxFindings) break;
+  for (const section of sectionsFromMarkdown(text)) {
+    const followUps = FOLLOW_UPS_TITLE.test(section.title);
+    if (!followUps && !FINDINGS_TITLE.test(section.title)) continue;
+    for (const rawLine of section.body.split("\n")) {
+      const finding = parseFindingLine(rawLine, followUps);
+      if (!finding) continue;
+      findings.push(finding);
+      if (findings.length >= maxFindings) return findings;
+    }
   }
   return findings;
 }
@@ -112,7 +112,7 @@ function splitTitleDetail(rest: string): { title: string; detail?: string } {
   return { title: separator[1]?.trim() ?? rest, detail: separator[2]?.trim() };
 }
 
-function parseFindingLine(rawLine: string): Finding | null {
+function parseFindingLine(rawLine: string, acceptPlain: boolean): Finding | null {
   const line = rawLine.trim();
   if (!line) return null;
   const bullet = line.match(/^[-*+]\s+(.*)$/) ?? line.match(/^\d+[.)]\s+(.*)$/);
@@ -124,10 +124,10 @@ function parseFindingLine(rawLine: string): Finding | null {
   const location = stripLocation(afterSeverity);
   const { title, detail } = splitTitleDetail(location.rest);
 
-  // Only bullets that carry a severity or a location are real findings;
+  // In findings sections only bullets with a severity or a location count;
   // prose bullets such as "All good elsewhere" are left to the summary.
-  if (!severity && !location.file) return null;
-  if (!title) return null;
+  if (!acceptPlain && !severity && !location.file) return null;
+  if (!title || EMPTY_ITEM.test(title)) return null;
 
   return {
     ...(severity ? { severity } : {}),

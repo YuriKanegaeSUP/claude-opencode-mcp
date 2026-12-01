@@ -61,6 +61,32 @@ describe("extractFindings", () => {
     expect(findings[0]?.title).toBe("SQL injection in query builder");
   });
 
+  it("collects plain follow-up bullets alongside findings", () => {
+    const text = [
+      "## Summary",
+      "Built the game.",
+      "",
+      "## Follow-ups",
+      "- Music is scheduled but I couldn't hear it in the sandbox",
+      "1. Add tests for the scoring logic (logic.js:12)",
+      "",
+      "## Findings",
+      "- [low] Magic number for speed (game.js:3)",
+    ].join("\n");
+    const findings = extractFindings(text);
+    expect(findings.map((finding) => finding.title)).toEqual([
+      "Music is scheduled but I couldn't hear it in the sandbox",
+      "Add tests for the scoring logic",
+      "Magic number for speed",
+    ]);
+    expect(findings[1]).toMatchObject({ file: "logic.js", line: 12 });
+  });
+
+  it("ignores empty follow-up placeholders", () => {
+    expect(extractFindings("## Follow-ups\n- None.\n- N/A\n")).toEqual([]);
+    expect(extractFindings("## Follow ups\nNothing left to do.\n")).toEqual([]);
+  });
+
   it("returns empty when there is no findings section", () => {
     expect(extractFindings("## Summary\nEverything is fine.\n")).toEqual([]);
   });

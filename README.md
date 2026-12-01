@@ -246,7 +246,9 @@ files_changed, duration_ms, truncated, error? }`.
   run (safe permission profiles; sensitive files and git history stay
   protected).
 - `findings` are parsed from a `## Findings` section:
-  `- [severity: high] Title (path/to/file:42) — detail`.
+  `- [severity: high] Title (path/to/file:42) — detail`. Bullets under
+  `## Follow-ups` (the coder agent's open items) are included as well, even
+  without a severity or location.
 
 ### `create_session`
 
