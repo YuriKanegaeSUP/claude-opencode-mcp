@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { BridgeError } from "../../src/errors.js";
 import {
+  canonicalize,
   isPathInside,
   isSensitivePath,
   matchesAnyPattern,
@@ -81,5 +82,22 @@ describe("resolvePathHint", () => {
   it("rejects null bytes", async () => {
     const cwd = await tempDir();
     expect(() => resolvePathHint(cwd, "src\u0000evil")).toThrowError(BridgeError);
+  });
+});
+
+describe("canonicalize", () => {
+  it("returns the real path of an existing target", async () => {
+    const cwd = await tempDir();
+    expect(await canonicalize(cwd)).toBe(cwd);
+  });
+
+  it("throws INVALID_PATH for missing targets", async () => {
+    const cwd = await tempDir();
+    try {
+      await canonicalize(path.join(cwd, "missing"));
+      throw new Error("expected canonicalize to throw");
+    } catch (error) {
+      expect((error as BridgeError).code).toBe("INVALID_PATH");
+    }
   });
 });

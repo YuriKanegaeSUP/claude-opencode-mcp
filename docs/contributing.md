@@ -25,7 +25,8 @@ Thanks for helping improve claude-opencode-mcp.
    ```bash
    bun run lint
    bun run typecheck
-   bun run test
+   bun run test:coverage
+   bun run dup:check
    bun run build
    ```
 

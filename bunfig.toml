@@ -1,0 +1,6 @@
+[test]
+# Coverage is opt-in locally (`bun run test:coverage`) and enforced in CI.
+# Bun reports lines/functions only; it does not measure branches.
+coverageSkipTestFiles = true
+coveragePathIgnorePatterns = ["**/dist/**", "**/tests/**"]
+coverageThreshold = { lines = 0.9, functions = 0.9 }
