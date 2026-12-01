@@ -5,6 +5,7 @@ import type { RunProgress, RunResult } from "../types/index.js";
 import type { Logger } from "../util/logger.js";
 import { extractFindings, stripAnsi } from "../util/text.js";
 import { locationOf, type WorkspaceClient } from "./client.js";
+import { permissionDenials } from "./task-status.js";
 
 export interface ModelRef {
   providerID: string;
@@ -414,6 +415,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     status: "completed",
     summary,
     findings: extractFindings(summary),
+    denials: permissionDenials(outcome.fresh),
     durationMs,
     ...(message.id ? { messageID: message.id } : {}),
     truncated: false,
@@ -421,7 +423,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
 }
 
 type RunOutcome =
-  | { kind: "done"; message: SessionMessageAssistant }
+  | { kind: "done"; message: SessionMessageAssistant; fresh: SessionMessageInfo[] }
   | { kind: "timeout" }
   | { kind: "aborted" }
   | { kind: "not-accepted" }
@@ -450,7 +452,7 @@ function evaluatePoll(messages: SessionMessageInfo[], ctx: PollContext): PollEva
   const newest = newestAssistant(fresh);
 
   if (newest && isTerminalAssistant(newest)) {
-    return { outcome: { kind: "done", message: newest }, sawActivity };
+    return { outcome: { kind: "done", message: newest, fresh }, sawActivity };
   }
   if (detectStall(newest, ctx.busy, ctx.stall)) {
     return { outcome: { kind: "stalled" }, sawActivity };

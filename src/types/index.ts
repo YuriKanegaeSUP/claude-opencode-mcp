@@ -18,6 +18,18 @@ export interface AgentWorkspace {
 
 export type SessionStatus = "pending" | "running" | "completed" | "failed" | "aborted" | "timeout";
 
+/** Where the delegated task stands after a run (as opposed to the run itself). */
+export type TaskStatus =
+  | "awaiting_input"
+  | "awaiting_permission"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "aborted"
+  | "timed_out"
+  | "blocked_by_policy"
+  | "unknown";
+
 /** A delegated task/agent session tracked by the bridge. */
 export interface AgentSession {
   id: string;
@@ -33,6 +45,8 @@ export interface AgentSession {
   model: string | null;
   title: string | null;
   status: SessionStatus;
+  /** Task status of the last run, when one has run. */
+  taskStatus?: TaskStatus;
   createdAt: string;
   updatedAt: string;
   /** OpenCode message id of the last assistant response, when known. */
@@ -60,6 +74,7 @@ export interface Finding {
 
 export interface DelegateResult {
   status: "completed" | "failed" | "aborted" | "timeout";
+  task_status: TaskStatus;
   session_id: string;
   agent: string;
   cwd: string;
@@ -114,10 +129,20 @@ export interface RunResult {
   status: "completed" | "failed" | "timeout";
   summary: string;
   findings: Finding[];
+  /** Tool calls in this run that a permission rule denied or the bridge declined. */
+  denials?: PermissionDenial[];
   error?: { code: string; message: string; details?: Record<string, unknown> };
   durationMs: number;
   messageID?: string;
   truncated: boolean;
+}
+
+export interface PermissionDenial {
+  tool: string;
+  /** The permission action named by OpenCode ("edit", "shell", …), when known. */
+  action?: string;
+  /** True when an `ask` was declined (headless bridge), false for a `deny` rule. */
+  declined: boolean;
 }
 
 export interface DiffFileSummary {

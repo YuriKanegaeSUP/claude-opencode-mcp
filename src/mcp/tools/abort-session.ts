@@ -27,7 +27,7 @@ export function registerAbortSession(server: McpServer, ctx: AppContext): void {
         const session = assertSession(ctx.registry.get(args.session_id), args.session_id);
         const client = ctx.manager.existingClient(session.cwd);
         if (!client) {
-          ctx.registry.setStatus(session.id, "aborted");
+          ctx.registry.update(session.id, { status: "aborted", taskStatus: "aborted" });
           return jsonResult({
             session_id: session.id,
             aborted: true,
@@ -36,7 +36,7 @@ export function registerAbortSession(server: McpServer, ctx: AppContext): void {
         }
 
         const result = await client.api.session.interrupt({ sessionID: session.id });
-        ctx.registry.setStatus(session.id, "aborted");
+        ctx.registry.update(session.id, { status: "aborted", taskStatus: "aborted" });
         ctx.logger.info("aborted delegated session", { session_id: session.id });
         return jsonResult({ session_id: session.id, aborted: Boolean(result.interrupted) });
       } catch (error) {

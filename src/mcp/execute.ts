@@ -5,6 +5,7 @@ import type { OpenCodeManager } from "../opencode/manager.js";
 import { apiModelRef, runPrompt } from "../opencode/run.js";
 import type { SessionRegistry } from "../opencode/sessions.js";
 import type { PreparedRun } from "../opencode/setup.js";
+import { resolveTaskStatus } from "../opencode/task-status.js";
 import type { AgentSession, DelegateResult } from "../types/index.js";
 import { diffSinceBaseline, type GitBaseline } from "../util/git.js";
 import type { Logger } from "../util/logger.js";
@@ -113,9 +114,11 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
 
     const truncatedSummary = truncate(result.summary, prepared.config.limits.summaryChars);
     const filesChanged = await countChangedFiles(session);
+    const taskStatus = resolveTaskStatus(result, prepared.capabilities);
 
     ctx.registry.update(session.id, {
       status: runStatus(result.status),
+      taskStatus,
       ...(truncatedSummary.text ? { lastSummary: truncatedSummary.text } : {}),
       ...(result.error
         ? { lastError: { code: result.error.code, message: result.error.message } }
@@ -126,6 +129,7 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
 
     runLogger.info("delegated run finished", {
       status: result.status,
+      task_status: taskStatus,
       duration_ms: result.durationMs,
       files_changed: filesChanged,
       findings: result.findings.length,
@@ -133,6 +137,7 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
 
     return {
       status: result.status,
+      task_status: taskStatus,
       session_id: session.id,
       agent: session.agent,
       cwd: session.cwd,
@@ -155,8 +160,10 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
   } catch (error) {
     const code = isBridgeError(error) ? error.code : "INTERNAL_ERROR";
     const message = error instanceof Error ? error.message : String(error);
+    const aborted = code === "AGENT_ABORTED";
     ctx.registry.update(session.id, {
-      status: code === "AGENT_ABORTED" ? "aborted" : "failed",
+      status: aborted ? "aborted" : "failed",
+      taskStatus: aborted ? "aborted" : "failed",
       lastError: { code, message },
     });
     throw error;

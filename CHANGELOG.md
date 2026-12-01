@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `task_status` on `delegate_task`, `send_message` and `get_session` results:
+  `awaiting_input`, `awaiting_permission`, `in_progress`, `completed`,
+  `failed`, `aborted`, `timed_out`, `blocked_by_policy` or `unknown`. Agents
+  are asked to end each turn with a `STATUS:` line; the bridge sets the
+  outcomes it observes (timeouts, failures, aborts, permission denials) (#5).
+
 ## [2.0.0] - 2026-12-01
 
 OpenCode 2 migration. The bridge now speaks the V2 HTTP API through

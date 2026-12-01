@@ -1,3 +1,4 @@
+import { STATUS_INSTRUCTION } from "../opencode/task-status.js";
 import type { ProfileCapabilities } from "../security/policy.js";
 import type { AgentWorkspace } from "../types/index.js";
 
@@ -85,6 +86,8 @@ export function buildTaskPrompt(input: TaskContextInput): string {
       "Constraints:",
       permissionLines(capabilities),
       override,
+      "",
+      STATUS_INSTRUCTION,
     ]
       .filter((line): line is string => line !== null)
       .join("\n");
@@ -109,6 +112,8 @@ export function buildTaskPrompt(input: TaskContextInput): string {
     "",
     "Instructions:",
     instructionLines(capabilities),
+    "",
+    STATUS_INSTRUCTION,
   ]
     .filter((line): line is string => line !== null)
     .join("\n");

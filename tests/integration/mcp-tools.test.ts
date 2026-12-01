@@ -448,6 +448,53 @@ describe("delegate_task", () => {
 });
 
 describe("sessions", () => {
+  it("reports the task status of each round and keeps the latest in get_session", async () => {
+    let round = 0;
+    await setupApp({
+      fakeOptions: {
+        onPrompt: (request) => {
+          round += 1;
+          expect(request.text).toContain("STATUS: <value>");
+          return {
+            text:
+              round === 1
+                ? "ACK-ROUND-1. Which file name should I use?\n\nSTATUS: awaiting_input"
+                : "## Summary\nDONE-ROUND-2\n\nSTATUS: completed",
+          };
+        },
+      },
+    });
+    const workspace = await tempDir();
+    const created = parse(
+      await client.callTool({
+        name: "create_session",
+        arguments: { cwd: workspace, agent: "deepseek-coder" },
+      }),
+    );
+    const send = async (message: string) =>
+      parse(
+        await client.callTool({
+          name: "send_message",
+          arguments: { session_id: created.session_id, message },
+        }),
+      );
+
+    const first = await send("Ask me a question, do not finish");
+    expect(first.status).toBe("completed");
+    expect(first.task_status).toBe("awaiting_input");
+
+    const second = await send("Use out.txt and finish");
+    expect(second.task_status).toBe("completed");
+
+    const state = parse(
+      await client.callTool({
+        name: "get_session",
+        arguments: { session_id: created.session_id },
+      }),
+    );
+    expect(state.task_status).toBe("completed");
+  });
+
   it("keeps context across create_session + send_message", async () => {
     await setupApp({});
     const workspace = await tempDir();
