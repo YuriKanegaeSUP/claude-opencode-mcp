@@ -44,11 +44,12 @@ export async function resolveModel(
   client: WorkspaceClient,
   config: ResolvedConfig,
   requested?: string | null,
+  timeoutMs = 15_000,
 ): Promise<ModelRef | null> {
   const raw = requested?.trim() ? requested.trim() : config.defaults.model;
   if (raw) return parseModelRef(raw, config.defaults.provider);
 
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + timeoutMs;
   let lastError: unknown = null;
   while (Date.now() < deadline) {
     try {

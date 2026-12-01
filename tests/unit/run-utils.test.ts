@@ -1,7 +1,7 @@
+import { describe, expect, it, jest } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../../src/config/config.js";
 import { BridgeError, serializeError } from "../../src/errors.js";
 import { describeError, parseModelRef, resolveModel } from "../../src/opencode/run.js";
@@ -34,7 +34,7 @@ describe("resolveModel", () => {
       directory: "/tmp",
       api: {
         model: {
-          default: vi.fn(async () => ({ location: { directory: "/tmp" }, data: model })),
+          default: jest.fn(async () => ({ location: { directory: "/tmp" }, data: model })),
         },
       },
     }) as never;
@@ -62,15 +62,11 @@ describe("resolveModel", () => {
   });
 
   it("errors when nothing is available", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const pending = resolveModel(fakeClient(null), DEFAULT_CONFIG);
-      const assertion = expect(pending).rejects.toMatchObject({ code: "MODEL_NOT_AVAILABLE" });
-      await vi.advanceTimersByTimeAsync(20_000);
-      await assertion;
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(
+      resolveModel(fakeClient(null), DEFAULT_CONFIG, undefined, 20),
+    ).rejects.toMatchObject({
+      code: "MODEL_NOT_AVAILABLE",
+    });
   });
 });
 

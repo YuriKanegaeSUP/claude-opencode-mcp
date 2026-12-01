@@ -1,9 +1,9 @@
+import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../src/config/config.js";
-import { BridgeError } from "../../src/errors.js";
+import { BridgeError, type BridgeErrorCode } from "../../src/errors.js";
 import { candidateWorkspacePaths, resolveWorkspace } from "../../src/workspace/resolver.js";
 import { validateWorkspace } from "../../src/workspace/validator.js";
 
@@ -22,7 +22,7 @@ afterEach(async () => {
   );
 });
 
-async function expectBridgeError(promise: Promise<unknown>, code: string): Promise<void> {
+async function expectBridgeError(promise: Promise<unknown>, code: BridgeErrorCode): Promise<void> {
   try {
     await promise;
     throw new Error("expected BridgeError to be thrown");

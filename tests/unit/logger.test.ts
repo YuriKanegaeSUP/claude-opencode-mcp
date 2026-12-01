@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { createLogger } from "../../src/util/logger.js";
 
 function captureStderr(run: () => void): string {

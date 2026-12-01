@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "bun:test";
 import { PermissionWatcher } from "../../src/opencode/permission-watcher.js";
 import { createLogger } from "../../src/util/logger.js";
 import { FakeOpenCode } from "../helpers/fake-opencode.js";

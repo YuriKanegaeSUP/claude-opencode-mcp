@@ -1,3 +1,4 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,7 +7,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BridgeConfigSchema, type ResolvedConfig } from "../../src/config/config.js";
 import { createMcpServer } from "../../src/mcp/server.js";
 import { OpenCodeManager } from "../../src/opencode/manager.js";
@@ -391,7 +391,7 @@ describe.skipIf(!ENABLED)("E2E with real OpenCode + DeepSeek", () => {
     "Checkpoint 3: stdio MCP server works end-to-end",
     async () => {
       const transport = new StdioClientTransport({
-        command: "node",
+        command: "bun",
         args: ["dist/index.js"],
         cwd: process.cwd(),
         env: { ...process.env, CLAUDE_OPENCODE_LOG: "silent" },
