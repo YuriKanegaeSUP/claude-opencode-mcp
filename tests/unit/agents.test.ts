@@ -126,12 +126,22 @@ describe("project and config overrides", () => {
     const definitions = buildAgentDefinitions({ builtin, project: [], config: DEFAULT_CONFIG });
     const config = toOpenCodeAgentConfig(definitions, DEFAULT_CONFIG);
     expect(Object.keys(config)).toHaveLength(4);
-    expect(config["deepseek-coder"]?.permission.edit).toEqual(
-      expect.objectContaining({ "*": "allow" }),
+    const coder = config["deepseek-coder"]!;
+    expect(coder.mode).toBe("all");
+    expect(coder.system.length).toBeGreaterThan(100);
+    expect(coder.permissions).toEqual(
+      expect.arrayContaining([{ action: "shell", resource: "git push*", effect: "deny" }]),
     );
-    expect(config["deepseek-researcher"]?.permission.edit).toBe("deny");
-    expect(config["deepseek-researcher"]?.permission.bash).toBe("deny");
-    expect(config["deepseek-coder"]?.mode).toBe("all");
+    // V2 no longer sends agent temperature to the model.
+    expect(coder).not.toHaveProperty("temperature");
+
+    const researcher = config["deepseek-researcher"]!;
+    expect(researcher.permissions).toEqual(
+      expect.arrayContaining([
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "deny" },
+      ]),
+    );
   });
 
   it("normalizes bare model ids with the default provider", () => {
@@ -200,10 +210,21 @@ describe("permission overrides", () => {
 
     const config = toOpenCodeAgentConfig(expanded, DEFAULT_CONFIG);
     const rw = config["deepseek-researcher__rw"]!;
-    expect(rw.permission.edit).toEqual(expect.objectContaining({ "*": "allow", "*.env": "deny" }));
+    expect(rw.permissions).toEqual(
+      expect.arrayContaining([{ action: "read", resource: "*.env", effect: "deny" }]),
+    );
+    expect(
+      rw.permissions.some(
+        (rule) => rule.action === "edit" && rule.resource === "*" && rule.effect === "deny",
+      ),
+    ).toBe(false);
     const editor = config["deepseek-researcher__edit"]!;
-    expect(editor.permission.bash).toBe("deny");
-    expect(editor.permission.edit).toEqual(expect.objectContaining({ "*.env": "deny" }));
+    expect(editor.permissions).toEqual(
+      expect.arrayContaining([{ action: "shell", resource: "*", effect: "deny" }]),
+    );
+    expect(editor.permissions).toEqual(
+      expect.arrayContaining([{ action: "edit", resource: "*.env", effect: "deny" }]),
+    );
   });
 
   it("rejects agent names that use the reserved variant separator", async () => {

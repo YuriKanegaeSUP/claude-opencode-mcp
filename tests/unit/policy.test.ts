@@ -1,39 +1,64 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG, SecurityConfigSchema } from "../../src/config/config.js";
-import { buildPermissions, PROFILE_CAPABILITIES } from "../../src/security/policy.js";
+import { buildPermissionRules, PROFILE_CAPABILITIES } from "../../src/security/policy.js";
+import type { PermissionAction, PermissionRule } from "../../src/types/index.js";
 
-describe("buildPermissions", () => {
-  it("keeps read-only profiles fully read-only", () => {
-    for (const profile of ["read", "review", "test"] as const) {
-      const permissions = buildPermissions(profile, DEFAULT_CONFIG.security);
-      expect(permissions.edit).toBe("deny");
-      if (profile === "test") {
-        expect(permissions.bash).toEqual(expect.objectContaining({ "*": "allow" }));
-      } else {
-        expect(permissions.bash).toBe("deny");
-      }
-      expect(permissions.task).toBe("deny");
-      expect(permissions.question).toBe("deny");
-      expect(permissions.external_directory).toBe("deny");
+function ruleIndex(
+  rules: PermissionRule[],
+  action: string,
+  resource: string,
+  effect: PermissionAction,
+): number {
+  return rules.findIndex(
+    (rule) => rule.action === action && rule.resource === resource && rule.effect === effect,
+  );
+}
+
+function hasRule(
+  rules: PermissionRule[],
+  action: string,
+  resource: string,
+  effect: PermissionAction,
+): boolean {
+  return ruleIndex(rules, action, resource, effect) >= 0;
+}
+
+describe("buildPermissionRules", () => {
+  it("keeps read-only profiles from editing or running shell", () => {
+    for (const profile of ["read", "review"] as const) {
+      const rules = buildPermissionRules(profile, DEFAULT_CONFIG.security);
+      expect(hasRule(rules, "edit", "*", "deny")).toBe(true);
+      expect(hasRule(rules, "shell", "*", "deny")).toBe(true);
+      expect(hasRule(rules, "subagent", "*", "deny")).toBe(true);
+      expect(hasRule(rules, "question", "*", "deny")).toBe(true);
+      expect(hasRule(rules, "external_directory", "*", "deny")).toBe(true);
     }
   });
 
-  it("gives coder edit and bash but denies git commit/push", () => {
-    const permissions = buildPermissions("code", DEFAULT_CONFIG.security);
-    expect(permissions.edit).toEqual(expect.objectContaining({ "*": "allow" }));
-    const bash = permissions.bash as Record<string, string>;
-    expect(bash["*"]).toBe("allow");
-    expect(bash["git push*"]).toBe("deny");
-    expect(bash["git commit*"]).toBe("deny");
+  it("lets the tester run shell but not edit", () => {
+    const rules = buildPermissionRules("test", DEFAULT_CONFIG.security);
+    expect(hasRule(rules, "edit", "*", "deny")).toBe(true);
+    expect(hasRule(rules, "shell", "*", "deny")).toBe(false);
+  });
+
+  it("gives coder edit and shell but denies git commit/push", () => {
+    const rules = buildPermissionRules("code", DEFAULT_CONFIG.security);
+    expect(hasRule(rules, "edit", "*", "deny")).toBe(false);
+    expect(hasRule(rules, "shell", "*", "deny")).toBe(false);
+    expect(hasRule(rules, "shell", "git push*", "deny")).toBe(true);
+    expect(hasRule(rules, "shell", "git commit*", "deny")).toBe(true);
   });
 
   it("protects env and credential files by default", () => {
-    const permissions = buildPermissions("code", DEFAULT_CONFIG.security);
-    expect(permissions.read).toEqual(
-      expect.objectContaining({ "*.env": "deny", "*.env.*": "deny" }),
-    );
-    expect(permissions.edit).toEqual(expect.objectContaining({ "*.env": "deny" }));
-    expect(permissions.read).toEqual(expect.objectContaining({ "*.env.example": "allow" }));
+    for (const action of ["read", "edit"]) {
+      const rules = buildPermissionRules("code", DEFAULT_CONFIG.security);
+      expect(hasRule(rules, action, "*.env", "deny")).toBe(true);
+      expect(hasRule(rules, action, "*.env.*", "deny")).toBe(true);
+      // The allowlist exception must come after the deny (last match wins).
+      expect(ruleIndex(rules, action, "*.env.example", "allow")).toBeGreaterThan(
+        ruleIndex(rules, action, "*.env.*", "deny"),
+      );
+    }
   });
 
   it("respects security options", () => {
@@ -43,23 +68,19 @@ describe("buildPermissions", () => {
       denyGitCommit: false,
       externalDirectory: "allow",
     });
-    const permissions = buildPermissions("code", security);
-    expect(permissions.read).toBe("allow");
-    expect(permissions.external_directory).toBe("allow");
-    const bash = permissions.bash as Record<string, string>;
-    expect(bash["git push*"]).toBeUndefined();
-    expect(bash["git commit*"]).toBeUndefined();
+    const rules = buildPermissionRules("code", security);
+    expect(hasRule(rules, "read", "*.env", "deny")).toBe(false);
+    expect(hasRule(rules, "edit", "*.env", "deny")).toBe(false);
+    expect(hasRule(rules, "external_directory", "*", "deny")).toBe(false);
+    expect(hasRule(rules, "shell", "git push*", "deny")).toBe(false);
+    expect(hasRule(rules, "shell", "git commit*", "deny")).toBe(false);
   });
 
   it("never emits ask rules (headless bridge)", () => {
-    const permissions = buildPermissions("code", DEFAULT_CONFIG.security);
-    const check = (value: unknown): void => {
-      if (value === "ask") throw new Error("ask rule found");
-      if (typeof value === "object" && value) {
-        for (const nested of Object.values(value)) check(nested);
-      }
-    };
-    check(permissions);
+    for (const profile of ["read", "review", "edit", "code", "test"] as const) {
+      const rules = buildPermissionRules(profile, DEFAULT_CONFIG.security);
+      expect(rules.some((rule) => rule.effect === "ask")).toBe(false);
+    }
   });
 });
 

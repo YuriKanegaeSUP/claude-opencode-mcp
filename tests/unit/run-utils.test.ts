@@ -29,15 +29,18 @@ describe("parseModelRef", () => {
 });
 
 describe("resolveModel", () => {
-  const fakeClient = (defaults: Record<string, string>) =>
+  const fakeClient = (model: { providerID: string; modelID: string } | null) =>
     ({
-      config: {
-        providers: vi.fn(async () => ({ data: { providers: [], default: defaults } })),
+      directory: "/tmp",
+      api: {
+        model: {
+          default: vi.fn(async () => ({ location: { directory: "/tmp" }, data: model })),
+        },
       },
     }) as never;
 
   it("uses the explicit request first", async () => {
-    const model = await resolveModel(fakeClient({}), DEFAULT_CONFIG, "deepseek/deepseek-v4-pro");
+    const model = await resolveModel(fakeClient(null), DEFAULT_CONFIG, "deepseek/deepseek-v4-pro");
     expect(model).toEqual({ providerID: "deepseek", modelID: "deepseek-v4-pro" });
   });
 
@@ -46,43 +49,66 @@ describe("resolveModel", () => {
       ...DEFAULT_CONFIG,
       defaults: { ...DEFAULT_CONFIG.defaults, model: "deepseek/deepseek-flash" },
     };
-    const model = await resolveModel(fakeClient({}), config);
+    const model = await resolveModel(fakeClient(null), config);
     expect(model).toEqual({ providerID: "deepseek", modelID: "deepseek-flash" });
   });
 
   it("falls back to the provider default from OpenCode", async () => {
-    const model = await resolveModel(fakeClient({ deepseek: "deepseek-v4-pro" }), DEFAULT_CONFIG);
+    const model = await resolveModel(
+      fakeClient({ providerID: "deepseek", modelID: "deepseek-v4-pro" }),
+      DEFAULT_CONFIG,
+    );
     expect(model).toEqual({ providerID: "deepseek", modelID: "deepseek-v4-pro" });
   });
 
   it("errors when nothing is available", async () => {
-    await expect(resolveModel(fakeClient({}), DEFAULT_CONFIG)).rejects.toMatchObject({
-      code: "MODEL_NOT_AVAILABLE",
-    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const pending = resolveModel(fakeClient(null), DEFAULT_CONFIG);
+      const assertion = expect(pending).rejects.toMatchObject({ code: "MODEL_NOT_AVAILABLE" });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
 describe("describeError", () => {
   it("maps provider auth errors", () => {
     const mapped = describeError({
-      name: "ProviderAuthError",
-      data: { providerID: "deepseek", message: "bad key" },
+      type: "ProviderRequestError",
+      providerID: "deepseek",
+      reason: "authentication",
+      message: "bad key",
     });
     expect(mapped.code).toBe("OPENCODE_ERROR");
     expect(mapped.message).toContain("deepseek");
   });
 
   it("maps aborted messages", () => {
-    expect(describeError({ name: "MessageAbortedError", data: {} }).code).toBe("AGENT_ABORTED");
+    expect(describeError({ type: "aborted", message: "Aborted" }).code).toBe("AGENT_ABORTED");
   });
 
   it("maps API errors with status details", () => {
     const mapped = describeError({
-      name: "APIError",
-      data: { message: "rate limited", statusCode: 429, isRetryable: true },
+      type: "ProviderRequestError",
+      providerID: "deepseek",
+      reason: "rate_limit",
+      message: "rate limited",
+      status: 429,
     });
     expect(mapped.code).toBe("AGENT_EXECUTION_FAILED");
     expect(mapped.details?.statusCode).toBe(429);
+  });
+
+  it("maps missing sessions", () => {
+    const mapped = describeError({
+      _tag: "SessionNotFoundError",
+      sessionID: "ses_x",
+      message: "not found",
+    });
+    expect(mapped.code).toBe("OPENCODE_SESSION_NOT_FOUND");
   });
 });
 

@@ -30,11 +30,11 @@ async function setupApp(options: {
   fakeOptions?: FakeOpenCodeOptions;
   configOverrides?: Record<string, unknown>;
 }): Promise<{ config: ResolvedConfig }> {
-  fake = new FakeOpenCode(options.fakeOptions);
+  fake = new FakeOpenCode({ password: "fake-password", ...(options.fakeOptions ?? {}) });
   const baseUrl = await fake.listen();
   stateDir = await tempDir();
   const config = BridgeConfigSchema.parse({
-    opencode: { url: baseUrl, autoStart: false },
+    opencode: { url: baseUrl, autoStart: false, password: "fake-password" },
     ...(options.configOverrides ?? {}),
   });
   const logger = createLogger({ level: "silent" });
@@ -336,8 +336,10 @@ describe("delegate_task", () => {
         onPrompt: () => ({
           text: "",
           error: {
-            name: "ProviderAuthError",
-            data: { providerID: "deepseek", message: "bad key" },
+            type: "ProviderRequestError",
+            providerID: "deepseek",
+            reason: "authentication",
+            message: "bad key",
           },
         }),
       },

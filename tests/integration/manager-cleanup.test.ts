@@ -43,7 +43,7 @@ async function makeFakeBinary(dir: string, url: string, pidFile: string): Promis
       'if [ "$1" = "--version" ]; then echo "fake-9.9.9"; exit 0; fi',
       `echo $$ > "${pidFile}"`,
       `echo started >> "${pidFile}.spawns"`,
-      `echo "opencode server listening on ${url}"`,
+      `echo "server listening on ${url}"`,
       "exec sleep 300",
       "",
     ].join("\n"),

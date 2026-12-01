@@ -14,15 +14,14 @@ export interface FakePromptRequest {
   sessionId: string;
   directory: string;
   agent?: string;
-  model?: { providerID: string; modelID: string };
+  model?: { providerID: string; id: string };
   text: string;
-  tools?: Record<string, boolean>;
 }
 
 export interface FakePromptResponse {
   text: string;
   delayMs?: number;
-  error?: { name: string; data: Record<string, unknown> };
+  error?: Record<string, unknown>;
   finish?: string;
   /** Emit a completed tool-call step before the final message (real OpenCode behavior). */
   toolStep?: boolean;
@@ -32,22 +31,34 @@ export interface FakePromptResponse {
 export interface FakeOpenCodeOptions {
   version?: string;
   agents?: FakeAgent[];
-  prompts?: Map<string, string[]>;
-  /** When set, /path reports this directory instead of the requested one. */
+  /** When set, requests must send matching HTTP basic auth. */
+  password?: string | null;
+  /** When set, /api/agent reports this directory instead of the requested one. */
   reportedDirectory?: string;
   onPrompt?: (request: FakePromptRequest) => FakePromptResponse | Promise<FakePromptResponse>;
+}
+
+interface FakeMessage {
+  id: string;
+  time: { created: number; completed?: number };
+  type: string;
+  [key: string]: unknown;
 }
 
 interface FakeSession {
   id: string;
   directory: string;
   title: string;
-  messages: Array<{ info: Record<string, unknown>; parts: Array<Record<string, unknown>> }>;
+  agent: string;
+  model: { providerID: string; id: string } | null;
+  messages: FakeMessage[];
   busy: boolean;
   aborted: boolean;
 }
 
 const VARIANT_SUFFIXES = ["ro", "edit", "bash", "rw"] as const;
+
+const DEFAULT_MODEL = { providerID: "deepseek", id: "deepseek-v4-pro" };
 
 // Bases plus every permission variant the bridge can generate, so external-mode
 // agent validation passes for override calls.
@@ -63,24 +74,31 @@ const DEFAULT_AGENTS: FakeAgent[] = BUILTIN_AGENT_NAMES.flatMap((base) => [
 export class FakeOpenCode {
   readonly server: http.Server;
   readonly prompts: FakePromptRequest[] = [];
-  /** Counts legacy synchronous prompt calls; the bridge must never use them. */
+  readonly permissionReplies: Array<{
+    sessionID: string;
+    requestID: string;
+    decision: string;
+  }> = [];
+  /** Kept for regression assertions: V2 has no synchronous prompt route. */
   syncPromptCalls = 0;
   readonly sessions = new Map<string, FakeSession>();
   readonly agents: FakeAgent[];
   readonly version: string;
   private readonly onPrompt: FakeOpenCodeOptions["onPrompt"];
   private readonly reportedDirectory: string | undefined;
+  private readonly password: string | null;
   private readonly streams = new Set<http.ServerResponse>();
 
   constructor(options: FakeOpenCodeOptions = {}) {
-    this.version = options.version ?? "fake-1.0.0";
+    this.version = options.version ?? "fake-2.0.0";
     this.agents = options.agents ?? DEFAULT_AGENTS;
     this.onPrompt = options.onPrompt;
     this.reportedDirectory = options.reportedDirectory;
+    this.password = options.password ?? null;
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch((error) => {
         res.statusCode = 500;
-        res.end(JSON.stringify({ error: String(error) }));
+        res.end(JSON.stringify({ _tag: "UnknownError", message: String(error) }));
       });
     });
   }
@@ -97,10 +115,35 @@ export class FakeOpenCode {
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
+  /** Push a permission request to every open event stream. */
+  emitPermission(sessionID: string, id: string, action = "shell", resources = ["rm -rf /"]): void {
+    this.broadcast({
+      id: `evt_${randomUUID().slice(0, 8)}`,
+      created: Date.now(),
+      type: "permission.asked",
+      data: { id, sessionID, action, resources },
+    });
+  }
+
+  private broadcast(event: Record<string, unknown>): void {
+    const payload = `data: ${JSON.stringify(event)}\n\n`;
+    for (const stream of this.streams) stream.write(payload);
+  }
+
   private directoryFor(req: http.IncomingMessage, url: URL): string {
     const header = req.headers["x-opencode-directory"];
-    const value = (Array.isArray(header) ? header[0] : header) ?? url.searchParams.get("directory");
+    const value =
+      (Array.isArray(header) ? header[0] : header) ??
+      url.searchParams.get("location[directory]") ??
+      url.searchParams.get("directory");
     return value ? decodeURIComponent(value) : process.cwd();
+  }
+
+  private authorized(req: http.IncomingMessage): boolean {
+    if (!this.password) return true;
+    const header = req.headers.authorization ?? "";
+    const expected = `Basic ${Buffer.from(`opencode:${this.password}`, "utf8").toString("base64")}`;
+    return header === expected;
   }
 
   private async readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -121,6 +164,38 @@ export class FakeOpenCode {
     res.end(body);
   }
 
+  private sessionInfo(session: FakeSession): Record<string, unknown> {
+    return {
+      id: session.id,
+      projectID: "fake-project",
+      agent: session.agent,
+      ...(session.model ? { model: session.model } : {}),
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      title: session.title,
+      time: { created: Date.now(), updated: Date.now() },
+      location: { directory: session.directory },
+    };
+  }
+
+  private assistantMessage(
+    session: FakeSession,
+    content: Array<Record<string, unknown>>,
+    finish: string,
+    error?: Record<string, unknown>,
+  ): FakeMessage {
+    return {
+      id: `msg_asst_${randomUUID().slice(0, 8)}`,
+      time: { created: Date.now(), completed: Date.now() },
+      type: "assistant",
+      agent: session.agent,
+      model: session.model ?? DEFAULT_MODEL,
+      content,
+      finish,
+      ...(error ? { error } : {}),
+    };
+  }
+
   private async interruptibleDelay(session: FakeSession, ms: number): Promise<void> {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
@@ -129,36 +204,23 @@ export class FakeOpenCode {
     }
   }
 
-  private async processPrompt(
-    session: FakeSession,
-    body: Record<string, unknown>,
-  ): Promise<{ info: Record<string, unknown>; parts: Array<Record<string, unknown>> }> {
-    const parts = Array.isArray(body.parts) ? (body.parts as Array<Record<string, unknown>>) : [];
-    const text = parts
-      .filter((part) => part.type === "text")
-      .map((part) => String(part.text ?? ""))
-      .join("\n");
+  private async processPrompt(session: FakeSession, body: Record<string, unknown>): Promise<void> {
+    const text = typeof body.text === "string" ? body.text : "";
     const request: FakePromptRequest = {
       sessionId: session.id,
       directory: session.directory,
-      ...(typeof body.agent === "string" ? { agent: body.agent } : {}),
-      ...(body.model ? { model: body.model as FakePromptRequest["model"] } : {}),
+      agent: session.agent,
+      ...(session.model ? { model: session.model } : {}),
       text,
-      ...(body.tools ? { tools: body.tools as Record<string, boolean> } : {}),
     };
     this.prompts.push(request);
 
-    const userInfo = {
-      id: `msg_user_${randomUUID().slice(0, 8)}`,
-      sessionID: session.id,
-      role: "user",
-      time: { created: Date.now() },
-      agent: request.agent ?? "build",
-      model: request.model ?? { providerID: "deepseek", modelID: "deepseek-v4-pro" },
-    };
     session.messages.push({
-      info: userInfo,
-      parts: [{ id: `prt_${randomUUID().slice(0, 8)}`, type: "text", text }],
+      id: `msg_user_${randomUUID().slice(0, 8)}`,
+      time: { created: Date.now() },
+      type: "user",
+      agent: session.agent,
+      payload: { text },
     });
 
     const response = (await this.onPrompt?.(request)) ?? {
@@ -166,34 +228,21 @@ export class FakeOpenCode {
     };
 
     if (response.toolStep && !session.aborted) {
-      const stepInfo: Record<string, unknown> = {
-        id: `msg_step_${randomUUID().slice(0, 8)}`,
-        sessionID: session.id,
-        role: "assistant",
-        time: { created: Date.now(), completed: Date.now() },
-        parentID: userInfo.id,
-        modelID: request.model?.modelID ?? "deepseek-v4-pro",
-        providerID: request.model?.providerID ?? "deepseek",
-        mode: request.agent ?? "build",
-        path: { cwd: session.directory, root: session.directory },
-        cost: 0,
-        tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
-        finish: "tool-calls",
-      };
-      session.messages.push({
-        info: stepInfo,
-        parts: [
-          { id: `prt_${randomUUID().slice(0, 8)}`, sessionID: session.id, type: "step-start" },
-          {
-            id: `prt_${randomUUID().slice(0, 8)}`,
-            sessionID: session.id,
-            messageID: stepInfo.id,
-            type: "tool",
-            tool: "read",
-            state: { status: "completed", input: { filePath: "README.md" } },
-          },
-        ],
-      });
+      session.messages.push(
+        this.assistantMessage(
+          session,
+          [
+            {
+              type: "tool",
+              id: `tool_${randomUUID().slice(0, 8)}`,
+              name: "read",
+              state: { status: "completed", input: { filePath: "README.md" }, content: [] },
+              time: { created: Date.now(), completed: Date.now() },
+            },
+          ],
+          "tool-calls",
+        ),
+      );
       await this.interruptibleDelay(session, 100);
     }
 
@@ -203,38 +252,32 @@ export class FakeOpenCode {
     if (response.onBeforeRespond) await response.onBeforeRespond();
 
     const aborted = session.aborted;
-    const assistantInfo: Record<string, unknown> = {
-      id: `msg_asst_${randomUUID().slice(0, 8)}`,
-      sessionID: session.id,
-      role: "assistant",
-      time: { created: Date.now(), completed: Date.now() },
-      parentID: userInfo.id,
-      modelID: request.model?.modelID ?? "deepseek-v4-pro",
-      providerID: request.model?.providerID ?? "deepseek",
-      mode: request.agent ?? "build",
-      path: { cwd: session.directory, root: session.directory },
-      cost: 0,
-      tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
-      finish: aborted ? "error" : (response.finish ?? "stop"),
-      ...(aborted
-        ? { error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
-        : response.error
-          ? { error: response.error }
-          : {}),
-    };
-    const assistantParts: Array<Record<string, unknown>> = [];
-    if (response.text && !aborted) {
-      assistantParts.push({
-        id: `prt_${randomUUID().slice(0, 8)}`,
-        sessionID: session.id,
-        messageID: assistantInfo.id,
-        type: "text",
-        text: response.text,
-      });
-    }
-    session.messages.push({ info: assistantInfo, parts: assistantParts });
+    const content: Array<Record<string, unknown>> = [];
+    if (response.text && !aborted) content.push({ type: "text", text: response.text });
+
+    session.messages.push(
+      this.assistantMessage(
+        session,
+        content,
+        aborted ? "error" : (response.finish ?? "stop"),
+        aborted
+          ? { type: "aborted", message: "Aborted" }
+          : (response.error as Record<string, unknown> | undefined),
+      ),
+    );
+    // Real V2 appends an idle marker after the run.
+    session.messages.push({
+      id: `msg_idle_${randomUUID().slice(0, 8)}`,
+      time: { created: Date.now() },
+      type: "idle",
+    });
     session.busy = false;
-    return { info: assistantInfo, parts: assistantParts };
+  }
+
+  private sessionFromPath(pathname: string): { id: string; rest: string } | null {
+    const match = pathname.match(/^\/api\/session\/([^/]+)(\/.*)?$/);
+    if (!match?.[1] || match[1] === "active") return null;
+    return { id: match[1], rest: match[2] ?? "" };
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -243,155 +286,212 @@ export class FakeOpenCode {
     const method = req.method ?? "GET";
     const directory = this.directoryFor(req, url);
 
-    if (pathname === "/global/health" && method === "GET") {
-      this.json(res, { healthy: true, version: this.version });
+    if (!this.authorized(req)) {
+      this.json(res, { _tag: "UnauthorizedError", message: "Authentication required" }, 401);
       return;
     }
 
-    if (pathname === "/agent" && method === "GET") {
-      this.json(
-        res,
-        this.agents.map((agent) => ({
+    if (pathname === "/api/info" && method === "GET") {
+      this.json(res, {
+        version: this.version,
+        pid: process.pid,
+        hostname: "fake",
+        urls: [],
+        paths: { tmp: "/tmp" },
+      });
+      return;
+    }
+
+    if (pathname === "/api/agent" && method === "GET") {
+      this.json(res, {
+        location: { directory: this.reportedDirectory ?? directory },
+        data: this.agents.map((agent) => ({
+          id: agent.name,
           name: agent.name,
           description: agent.description ?? "",
           mode: agent.mode,
-          builtIn: agent.builtIn ?? false,
+          hidden: false,
+          permissions: [],
         })),
-      );
-      return;
-    }
-
-    if (pathname === "/config/providers" && method === "GET") {
-      this.json(res, {
-        providers: [],
-        default: { deepseek: "deepseek-v4-pro" },
       });
       return;
     }
 
-    if (pathname === "/path" && method === "GET") {
+    if (pathname === "/api/model/default" && method === "GET") {
       this.json(res, {
-        home: process.env.HOME ?? "/",
-        state: "/tmp/fake-state",
-        config: "/tmp/fake-config",
-        worktree: directory,
-        directory: this.reportedDirectory ?? directory,
+        location: { directory },
+        data: {
+          id: DEFAULT_MODEL.id,
+          modelID: DEFAULT_MODEL.id,
+          providerID: DEFAULT_MODEL.providerID,
+          name: DEFAULT_MODEL.id,
+          capabilities: { tools: true, input: [], output: [] },
+          variants: [],
+          cost: [],
+          status: "active",
+          enabled: true,
+          limit: { context: 128_000, output: 8_000 },
+          time: { released: Date.now() },
+        },
       });
       return;
     }
 
-    if (pathname === "/event" && method === "GET") {
+    if (pathname === "/api/event" && method === "GET") {
       res.writeHead(200, {
         "content-type": "text/event-stream",
         "cache-control": "no-cache",
         connection: "keep-alive",
       });
-      res.write(`data: ${JSON.stringify({ type: "server.connected", properties: {} })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: "server.connected", data: {} })}\n\n`);
       this.streams.add(res);
       req.on("close", () => this.streams.delete(res));
       return;
     }
 
-    const sessionMatch = pathname.match(/^\/session\/([^/]+)(\/.*)?$/);
-    if (pathname === "/session" && method === "POST") {
+    if (pathname === "/api/session" && method === "POST") {
       const body = await this.readBody(req);
+      const location = body.location as { directory?: string } | undefined;
+      const model = (body.model as { providerID?: string; id?: string } | null) ?? null;
       const id = `ses_fake_${randomUUID().slice(0, 8)}`;
-      this.sessions.set(id, {
+      const agent = typeof body.agent === "string" ? body.agent : "build";
+      if (!this.agents.some((entry) => entry.name === agent)) {
+        this.json(
+          res,
+          { _tag: "AgentNotFoundError", agentID: agent, message: `agent ${agent} not found` },
+          404,
+        );
+        return;
+      }
+      const session: FakeSession = {
         id,
-        directory,
+        directory: location?.directory ?? directory,
         title: typeof body.title === "string" ? body.title : "fake session",
+        agent,
+        model:
+          model?.providerID && model.id ? { providerID: model.providerID, id: model.id } : null,
         messages: [],
         busy: false,
         aborted: false,
-      });
-      this.json(res, {
-        id,
-        projectID: "fake-project",
-        directory,
-        title: typeof body.title === "string" ? body.title : "fake session",
-        version: this.version,
-        time: { created: Date.now(), updated: Date.now() },
-      });
+      };
+      this.sessions.set(id, session);
+      this.json(res, { data: this.sessionInfo(session) });
       return;
     }
 
-    if (pathname === "/session/status" && method === "GET") {
-      const statuses: Record<string, unknown> = {};
+    if (pathname === "/api/session/active" && method === "GET") {
+      const active: Record<string, unknown> = {};
       for (const session of this.sessions.values()) {
-        if (session.busy) statuses[session.id] = { type: "busy" };
+        if (session.busy) active[session.id] = { type: "running" };
       }
-      this.json(res, statuses);
+      this.json(res, { data: active });
       return;
     }
 
-    if (sessionMatch) {
-      const sessionId = sessionMatch[1]!;
-      const sub = sessionMatch[2] ?? "";
-      const session = this.sessions.get(sessionId);
+    const match = this.sessionFromPath(pathname);
+    if (match) {
+      const session = this.sessions.get(match.id);
       if (!session) {
-        this.json(res, { name: "NotFoundError", data: { message: "session not found" } }, 404);
+        this.json(
+          res,
+          { _tag: "SessionNotFoundError", sessionID: match.id, message: "session not found" },
+          404,
+        );
         return;
       }
 
-      if (sub === "" && method === "GET") {
-        this.json(res, {
-          id: session.id,
-          projectID: "fake-project",
-          directory: session.directory,
-          title: session.title,
-          version: this.version,
-          time: { created: Date.now(), updated: Date.now() },
-        });
+      if (match.rest === "" && method === "GET") {
+        this.json(res, { data: this.sessionInfo(session) });
         return;
       }
 
-      if (sub === "/message" && method === "POST") {
-        this.syncPromptCalls += 1;
+      if (match.rest === "/agent" && method === "POST") {
         const body = await this.readBody(req);
-        const result = await this.processPrompt(session, body);
-        this.json(res, result);
+        const agent = typeof body.agent === "string" ? body.agent : "";
+        if (!this.agents.some((entry) => entry.name === agent)) {
+          this.json(
+            res,
+            { _tag: "AgentNotFoundError", agentID: agent, message: `agent ${agent} not found` },
+            404,
+          );
+          return;
+        }
+        session.agent = agent;
+        res.statusCode = 204;
+        res.end();
         return;
       }
 
-      if (sub === "/prompt_async" && method === "POST") {
+      if (match.rest === "/model" && method === "POST") {
+        const body = await this.readBody(req);
+        const model = body.model as { providerID?: string; id?: string } | undefined;
+        if (model?.providerID && model.id) {
+          session.model = { providerID: model.providerID, id: model.id };
+        }
+        res.statusCode = 204;
+        res.end();
+        return;
+      }
+
+      if (match.rest === "/prompt" && method === "POST") {
         const body = await this.readBody(req);
         session.busy = true;
         session.aborted = false;
         void this.processPrompt(session, body).catch(() => {
           session.busy = false;
         });
+        this.json(res, {
+          data: {
+            id: `msg_inbox_${randomUUID().slice(0, 8)}`,
+            sessionID: session.id,
+            time: { created: Date.now() },
+            type: "user",
+            payload: { text: typeof body.text === "string" ? body.text : "" },
+            delivery: "queue",
+          },
+        });
+        return;
+      }
+
+      if (match.rest === "/message" && method === "GET") {
+        const limitRaw = url.searchParams.get("limit");
+        const limit = limitRaw ? Number.parseInt(limitRaw, 10) : Number.NaN;
+        const order = url.searchParams.get("order") ?? "desc";
+        let messages = session.messages;
+        if (Number.isFinite(limit) && limit > 0) {
+          messages = order === "asc" ? messages.slice(0, limit) : messages.slice(-limit);
+        }
+        if (order === "desc") messages = [...messages].reverse();
+        this.json(res, { data: messages, cursor: {} });
+        return;
+      }
+
+      if (match.rest === "/diff" && method === "GET") {
+        this.json(res, { data: [] });
+        return;
+      }
+
+      if (match.rest === "/interrupt" && method === "POST") {
+        session.aborted = true;
+        session.busy = false;
+        this.json(res, { interrupted: true });
+        return;
+      }
+
+      const permissionMatch = match.rest.match(/^\/permission\/([^/]+)\/reply$/);
+      if (permissionMatch && method === "POST") {
+        const body = await this.readBody(req);
+        this.permissionReplies.push({
+          sessionID: session.id,
+          requestID: permissionMatch[1]!,
+          decision: typeof body.decision === "string" ? body.decision : "",
+        });
         res.statusCode = 204;
         res.end();
         return;
       }
-
-      if (sub === "/message" && method === "GET") {
-        const limitRaw = url.searchParams.get("limit");
-        const limit = limitRaw ? Number.parseInt(limitRaw, 10) : Number.NaN;
-        const messages =
-          Number.isFinite(limit) && limit > 0 ? session.messages.slice(-limit) : session.messages;
-        this.json(res, messages);
-        return;
-      }
-
-      if (sub === "/diff" && method === "GET") {
-        this.json(res, []);
-        return;
-      }
-
-      if (sub === "/abort" && method === "POST") {
-        session.aborted = true;
-        session.busy = false;
-        this.json(res, true);
-        return;
-      }
-
-      if (sub.startsWith("/permissions/") && method === "POST") {
-        this.json(res, true);
-        return;
-      }
     }
 
-    this.json(res, { name: "NotFoundError", data: { message: `${method} ${pathname}` } }, 404);
+    this.json(res, { _tag: "NotFoundError", message: `${method} ${pathname}` }, 404);
   }
 }
