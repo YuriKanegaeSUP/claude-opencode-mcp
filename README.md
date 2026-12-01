@@ -256,6 +256,10 @@ the values it observes itself:
 | `blocked_by_policy` | A security rule denied an action (sensitive file, git commit/push, outside the workspace) and the agent declared no status | Adjust the task |
 | `unknown` | The agent wrote no `STATUS:` line | Read the summary |
 
+An agent without edit permission that tries to edit a sensitive file is reported
+as `awaiting_permission`: the bridge cannot tell which file the blanket edit
+deny caught, and granting `allow_edits` will still leave that file protected.
+
 - `paths` are exploration hints, not a boundary — the agent may inspect the
   whole workspace.
 - `allow_edits` / `allow_bash` grant or revoke edits and shell commands for the

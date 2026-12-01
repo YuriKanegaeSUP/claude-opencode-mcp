@@ -6,7 +6,7 @@ import { apiModelRef, runPrompt } from "../opencode/run.js";
 import type { SessionRegistry } from "../opencode/sessions.js";
 import type { PreparedRun } from "../opencode/setup.js";
 import { resolveTaskStatus } from "../opencode/task-status.js";
-import type { AgentSession, DelegateResult } from "../types/index.js";
+import type { AgentSession, DelegateResult, RunResult } from "../types/index.js";
 import { diffSinceBaseline, type GitBaseline } from "../util/git.js";
 import type { Logger } from "../util/logger.js";
 import { truncate } from "../util/text.js";
@@ -80,7 +80,9 @@ async function applySessionAgentModel(prepared: PreparedRun, session: AgentSessi
   }
 }
 
-function runStatus(status: string): AgentSession["status"] {
+function runStatus(result: RunResult): AgentSession["status"] {
+  if (result.error?.code === "AGENT_ABORTED") return "aborted";
+  const status = result.status;
   if (status === "completed") return "completed";
   if (status === "timeout") return "timeout";
   return "failed";
@@ -96,7 +98,11 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
     cwd: session.cwd,
   });
 
-  ctx.registry.update(session.id, { status: "running", lastError: undefined });
+  ctx.registry.update(session.id, {
+    status: "running",
+    taskStatus: undefined,
+    lastError: undefined,
+  });
   ctx.manager.beginRun(prepared.serverKey, session.id);
 
   try {
@@ -117,7 +123,7 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
     const taskStatus = resolveTaskStatus(result, prepared.capabilities);
 
     ctx.registry.update(session.id, {
-      status: runStatus(result.status),
+      status: runStatus(result),
       taskStatus,
       ...(truncatedSummary.text ? { lastSummary: truncatedSummary.text } : {}),
       ...(result.error
