@@ -80,5 +80,5 @@ provider; rename them with project-local agent files if you prefer.
 | --- | --- |
 | `ProviderAuthError` | `opencode auth login` again, or export `DEEPSEEK_API_KEY`. |
 | `MODEL_NOT_AVAILABLE` | Set `defaults.model`; the provider has no default configured. |
-| Empty/garbled output | Lower `temperature` via an agent override; some models are more literal at `0`. |
+| Empty/garbled output | OpenCode 2 does not forward agent `temperature`; try a different model/variant, or narrow the task and add explicit output-format instructions. |
 | Rate limits | They surface as `APIError` with `statusCode: 429` and `isRetryable: true`; retry with `send_message` on the same session. |

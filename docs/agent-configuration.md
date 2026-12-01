@@ -11,8 +11,9 @@ configuration at startup.
 | `deepseek-coder` | `code` | allow | allow | allow (no `git commit`/`git push`) | implementation, refactoring, tests |
 | `deepseek-tester` | `test` | allow | deny | allow (no `git commit`/`git push`) | run tests, diagnose failures, suggest fixes |
 
-Profiles also deny `external_directory`, `task`, `question` and `doom_loop`, and
-never emit `ask` rules (a headless bridge cannot answer them).
+Profiles also deny `external_directory`, `subagent` (V2's replacement for
+`task`) and `question`, and never emit `ask` rules (a headless bridge cannot
+answer them). The `lsp` and `doom_loop` actions do not exist in OpenCode 2.
 
 ## Customizing a built-in agent
 
@@ -22,15 +23,14 @@ Create a project-local file with the same name:
 ---
 description: My strict reviewer
 model: deepseek/deepseek-v4-pro
-temperature: 0
 ---
 
 You are a security-focused reviewer. ...
 ```
 
 Place it in `<project>/.claude-opencode/agents/deepseek-reviewer.md`. The file
-overrides the description, prompt, model and temperature. Permissions still come
-from the `review` profile — the frontmatter cannot widen them.
+overrides the description, prompt and model. Permissions still come from the
+`review` profile — the frontmatter cannot widen them.
 
 ## Adding a new agent
 
@@ -40,7 +40,6 @@ description: Database migration specialist
 mode: all
 profile: code
 model: deepseek/deepseek-v4-pro
-temperature: 0.1
 ---
 
 You are a database migration specialist. ...
@@ -57,7 +56,7 @@ Supported frontmatter keys:
 | `mode` | `primary`, `subagent`, `all` | Defaults to `all`. |
 | `profile` | `read`, `review`, `code`, `test` | Selects the permission policy. Defaults by name heuristics; unknown names get `read` (safest). |
 | `model` | `provider/model` | Overrides the bridge default. |
-| `temperature` | number | Passed to the provider. |
+| `temperature` | number | Accepted for compatibility but ignored by OpenCode 2. |
 
 The prompt is the markdown body.
 
@@ -68,7 +67,7 @@ The same values can be set in JSON, which is handy for global defaults:
 ```json
 {
   "agents": {
-    "deepseek-coder": { "model": "deepseek/deepseek-v4-pro", "temperature": 0.1 },
+    "deepseek-coder": { "model": "deepseek/deepseek-v4-pro" },
     "deepseek-tester": { "enabled": false }
   }
 }

@@ -21,7 +21,7 @@ CLAUDE_OPENCODE_LOG=debug claude
 | `WORKSPACE_NOT_READABLE` | Permission problem accessing the workspace. | Fix directory permissions. |
 | `WORKSPACE_MISMATCH` | OpenCode reported a different directory than requested. | Restart Claude Code; report a bug if it persists. |
 | `INVALID_PATH` | A path hint escaped the workspace, a path had a null byte, or `cwd` was not a directory. | Fix the hint. |
-| `OPENCODE_NOT_AVAILABLE` | Executable not found or not executable. | `npm install -g opencode-ai` or set `OPENCODE_BIN`/`opencode.binary`. |
+| `OPENCODE_NOT_AVAILABLE` | Executable not found or not executable. | Install OpenCode 2 (`curl -fsSL https://opencode.ai/install \| bash` or `npm install -g @opencode/cli`) or set `OPENCODE_BIN`/`opencode.binary`. |
 | `OPENCODE_START_TIMEOUT` | Server did not print its listening URL in time. | Run `opencode serve` manually; raise `opencode.startupTimeout`; check auth env vars. |
 | `OPENCODE_UNAVAILABLE` | Server died or refused a request. | Retry; check `bridge.log` and `opencode serve` output. |
 | `OPENCODE_SESSION_NOT_FOUND` | Unknown or deleted session id. | Create a new session. |

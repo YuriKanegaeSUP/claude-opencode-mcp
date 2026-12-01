@@ -31,7 +31,7 @@
 | 4 | Logger had no redaction. | A future code path logging credentials would leak them to disk. | Fixed: log field names matching password/secret/token/authorization/API-key/credential/private-key are redacted; unit-tested. |
 | 5 | MCP tool inputs were unbounded. | Oversized payloads could bloat prompts/logs. | Fixed: `.max()` limits on task, message, cwd, model, agent, title, session id, path array (200 items), and timeout (1 hour). |
 | 6 | CI E2E job could attempt to use secrets on fork pull requests. | Failed/unsafe runs on untrusted PRs. | Fixed: the E2E job runs only on `push` events, and checkouts disable credential persistence. |
-| 7 | `edit: deny` alone is bypassable by shell commands. | Read-only intent could be violated. | Mitigated: read-only profiles also deny `bash`; shell-enabled tester is documented as able to write via shell. Verified end-to-end that a read-only agent cannot create a file. |
+| 7 | `edit: deny` alone is bypassable by shell commands. | Read-only intent could be violated. | Mitigated: read-only profiles also deny `shell`; shell-enabled tester is documented as able to write via shell. Verified end-to-end that a read-only agent cannot create a file. |
 
 No unsafe command construction was found: all external processes use
 `execFile`/`spawn` with explicit argument arrays and no shell. Credentials for
@@ -46,7 +46,8 @@ These are intentional and documented in [security.md](security.md):
 - Shell-enabled agents (`deepseek-coder`, `deepseek-tester`) can write files
   through shell commands; the tester's edit tools are denied but shell is
   inherently powerful.
-- Sensitive-file protection applies to OpenCode's file tools, not to `bash`.
+- Sensitive-file protection applies to OpenCode's `read`/`edit` tools, not to
+  `grep` or `shell`.
 - A delegated agent reads repository content, so prompt injection from a
   hostile repository is possible; review diffs with `get_diff` and keep
   `workspace.allowedRoots` narrow.

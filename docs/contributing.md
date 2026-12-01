@@ -12,8 +12,8 @@ Thanks for helping improve claude-opencode-mcp.
 - Do not hard-code provider specifics beyond defaults; providers must stay
   configurable.
 - Validate against real documentation, not assumptions. Check OpenCode's
-  [server API](https://opencode.ai/docs/server/) and SDK, and this repository's
-  installed `@opencode-ai/sdk` types, before relying on an endpoint.
+  [API reference](https://opencode.ai/docs/api) and this repository's installed
+  `@opencode/client` types, before relying on an endpoint.
 
 ## Workflow
 

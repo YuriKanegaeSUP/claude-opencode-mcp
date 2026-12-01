@@ -32,31 +32,38 @@ Add your own patterns with `security.extraProtectedPatterns`.
 
 ## Git safety
 
-For agents that can run shell commands (`coder`, `tester`), bash rules deny:
+For agents that can run shell commands (`coder`, `tester`), shell rules deny:
 
 ```text
 git push*     git -C * push*     git -c * push*
 git commit*   git -C * commit*   git -c * commit*
 ```
 
-All other commands are allowed for those profiles. Read-only profiles have
-`bash: deny` outright, so they cannot mutate anything through the shell.
+All other commands are allowed for those profiles by OpenCode's base policy.
+Read-only profiles emit `shell *: deny`, so they cannot mutate anything through
+the shell.
 
 The bridge never commits, pushes, stages or reverts anything itself. There is
 no automatic commit or push anywhere in the codebase.
 
 ## Permission matrix
 
-| Permission | read | review | code | test |
+V2 rules are ordered and only the last match wins. The bridge emits only
+restrictive rules, so OpenCode's base policy allows everything that is not
+listed below, and a user's own global `deny` is not overridden.
+
+| Action | read | review | code | test |
 | --- | --- | --- | --- | --- |
-| `read` | allow (+ sensitive denies) | same | same | same |
-| `edit` | deny | deny | allow (+ sensitive denies) | deny |
-| `bash` | deny | deny | allow (git commit/push denied) | allow (git commit/push denied) |
-| `glob`, `grep`, `list`, `lsp` | allow | allow | allow | allow |
-| `webfetch`, `websearch`, `skill`, `todowrite` | allow | allow | allow | allow |
-| `task` (subagents) | deny | deny | deny | deny |
+| `read` | allow + sensitive denies | same | same | same |
+| `edit` | deny | deny | base allow + sensitive denies | deny |
+| `shell` | deny | deny | base allow + git commit/push denies | base allow + git commit/push denies |
+| `subagent` | deny | deny | deny | deny |
 | `external_directory` | deny | deny | deny | deny |
-| `question`, `doom_loop` | deny | deny | deny | deny |
+| `question` | deny | deny | deny | deny |
+
+`glob`, `grep`, `webfetch`, `websearch` and `skill` are not restricted beyond
+the base policy. `lsp`, `doom_loop`, `todowrite` and `list` are not V2
+permission actions; `task` is now `subagent` and `bash` is now `shell`.
 
 `externalDirectory` can be set to `allow`, `ask` or `deny`. `ask` is
 discouraged: nothing answers the prompt in headless mode, although the bridge
@@ -116,21 +123,23 @@ permissions. It verifies the required agents exist and refuses to delegate
 otherwise. The permissions of those agents are whatever the external server's
 configuration says — review it yourself.
 
-Provider credentials are never sent to external URLs from the environment;
-only explicit `username`/`password` or credentials embedded in the URL are
-used.
+Provider credentials are never duplicated into the bridge config. The OpenCode
+server password comes from explicit `password`/URL credentials or
+`OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD`.
 
 ## Known limits
 
 State these plainly when deciding what to delegate:
 
 1. **Shell access implies write access.** A coder or tester can write files via
-   `bash` (`printf > file`, `sed -i`, …). The bridge denies edit tools for the
+   `shell` (`printf > file`, `sed -i`, …). The bridge denies edit tools for the
    tester and forbids git history changes, but shell is powerful. Only delegate
    to shell-enabled agents in repositories you trust.
-2. **`.env` protection covers file tools.** A shell-enabled agent could `cat`
-   a protected file through `bash`. This matches OpenCode's own permission
-   model, which gates the `read` tool, not `bash`.
+2. **`.env` protection covers `read` and `edit`.** A shell-enabled agent could
+   `cat` a protected file through `shell`, and a content-search (`grep`) can
+   return matching lines from it. This matches OpenCode's own permission model,
+   which gates file access tools individually. The task prompt tells agents not
+   to use those workarounds, but that part is advisory, not enforced.
 3. **Prompt injection.** Agents read repository content; a hostile repository
    can attempt to influence them. Keep `allowedRoots` tight and review diffs
    with `get_diff` before accepting changes.
