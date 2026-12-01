@@ -25,6 +25,7 @@ export const AgentOverrideSchema = z.object({
   description: z.string().optional(),
   model: z.string().nullable().optional(),
   provider: z.string().optional(),
+  /** Accepted for compatibility; OpenCode 2 does not send it to the model. */
   temperature: z.number().optional(),
   prompt: z.string().optional(),
   profile: z.enum(["read", "review", "edit", "code", "test"]).optional(),
@@ -44,8 +45,11 @@ export const BridgeConfigSchema = z.object({
       startupTimeout: z.number().int().positive().default(30_000),
       /** Explicit path to the OpenCode executable. */
       binary: z.string().nullable().default(null),
+      /** Ignored; OpenCode 2 always uses the `opencode` user. */
       username: z.string().nullable().default(null),
+      /** Falls back to OPENCODE_PASSWORD / OPENCODE_SERVER_PASSWORD. */
       password: z.string().nullable().default(null),
+      /** Applied as OPENCODE_LOG_LEVEL (lowercased) when starting a server. */
       logLevel: z.enum(["DEBUG", "INFO", "WARN", "ERROR"]).nullable().default(null),
       /** Maximum number of lazily started OpenCode servers kept alive. */
       maxServers: z.number().int().positive().default(4),
