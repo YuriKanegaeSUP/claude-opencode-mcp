@@ -38,7 +38,7 @@ jobs:
           cache: npm
 
       # Installs optionalDependencies too, which is the real fresh-install
-      # experience (opencode-ai); the init integration test adapts when the
+      # experience (@opencode/cli); the init integration test adapts when the
       # binary is unavailable.
       - name: Install dependencies
         run: npm ci

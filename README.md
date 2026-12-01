@@ -58,9 +58,9 @@ editing and test execution. The bridge is deliberately thin.
 - **Workspace boundaries** — canonical paths, allowed roots, path-traversal
   rejection, and a per-run probe that proves the server is serving the right
   directory.
-- **Safety defaults** — `.env`/credential protection, `git commit`/`git push`
-  denied, external directories denied, no `ask` rules that could hang a
-  headless run.
+- **Read/edit protection for `.env` and credential files** — `.env` files are
+  denied to the read and edit tools; shell and content search are documented as
+  outside that boundary.
 - **Structured results** — every tool returns JSON with stable error codes, and
   `get_diff` gives Claude Code the exact changes a coding session made.
 - **Reliability** — timeouts, cancellation, health checks, crash detection,
@@ -72,7 +72,7 @@ editing and test execution. The bridge is deliberately thin.
 | --- | --- |
 | Node.js | 20 or newer |
 | [Claude Code](https://docs.claude.com/en/docs/claude-code) | recent 2.x |
-| [OpenCode](https://opencode.ai) | 1.18+ (tested against 1.18.32) |
+| [OpenCode](https://opencode.ai) | 2.x (tested against 2.4.3) |
 | Model provider | DeepSeek by default; any provider OpenCode supports |
 
 ## Install
@@ -151,12 +151,14 @@ The bridge starts and stops its own headless OpenCode server, so you do not need
 to run `opencode serve` yourself. You only need OpenCode installed and a
 provider authenticated.
 
-1. **Install OpenCode**
+1. **Install OpenCode 2**
 
    ```bash
-   npm install -g opencode-ai
-   # or: brew install sst/tap/opencode
-   opencode --version
+   # curl installer (recommended, same as opencode.ai)
+   curl -fsSL https://opencode.ai/install | bash
+   # or, from npm:
+   npm install -g @opencode/cli
+   opencode --version   # must be 2.x
    ```
 
 2. **Authenticate DeepSeek** (once)
@@ -311,9 +313,10 @@ still denies git history changes. A researcher with write access is one call:
 
 Agent prompts live in [`agents/`](agents/) and are loaded into the OpenCode
 server configuration at startup. Project-local copies in
-`.claude-opencode/agents/*.md` override the prompt, description, model and
-temperature; permissions always come from the bridge policy (configurable
-through `security.*` and the per-call overrides).
+`.claude-opencode/agents/*.md` override the prompt, description and model;
+permissions always come from the bridge policy (configurable through
+`security.*` and the per-call overrides). OpenCode 2 no longer forwards an
+agent's `temperature` to the model, so the setting is accepted but ignored.
 
 See [docs/agent-configuration.md](docs/agent-configuration.md) for frontmatter
 details and custom agents.
@@ -433,9 +436,11 @@ Extra file: `CLAUDE_OPENCODE_CONFIG=/path/to/config.json` (highest precedence).
   is used.
 - Provider credentials stay in OpenCode (`opencode auth login`) or environment
   variables; they are never duplicated in this config.
-- For auto-started servers the bridge passes `OPENCODE_SERVER_USERNAME` /
-  `OPENCODE_SERVER_PASSWORD` through and authenticates its own requests. For
-  external URLs it only uses credentials you configure.
+- For auto-started servers the bridge sets `OPENCODE_PASSWORD` and
+  authenticates its own requests. For external URLs it uses the password you
+  configure (or the credentials in the URL). OpenCode 2 always uses the
+  username `opencode`; `OPENCODE_SERVER_USERNAME` and `opencode.username` are
+  ignored.
 
 Full reference: [docs/configuration.md](docs/configuration.md).
 
@@ -455,10 +460,11 @@ Full reference: [docs/configuration.md](docs/configuration.md).
 
 | Symptom | Fix |
 | --- | --- |
-| `OPENCODE_NOT_AVAILABLE` | `npm install -g opencode-ai` or set `OPENCODE_BIN` / `opencode.binary`. |
-| `OPENCODE_START_TIMEOUT` | run `opencode serve` manually to see the error; raise `opencode.startupTimeout`; check `OPENCODE_SERVER_PASSWORD` handling. |
+| `OPENCODE_NOT_AVAILABLE` | Install OpenCode 2 (`curl -fsSL https://opencode.ai/install \| bash` or `npm install -g @opencode/cli`) or set `OPENCODE_BIN` / `opencode.binary`. |
+| `OPENCODE_START_TIMEOUT` | run `opencode serve` manually to see the error; raise `opencode.startupTimeout`; check `OPENCODE_PASSWORD` handling. |
 | `MODEL_NOT_AVAILABLE` | authenticate a provider (`opencode auth login`) or set `defaults.model`, e.g. `"deepseek/deepseek-v4-pro"`. |
-| `ProviderAuthError` in a result | DeepSeek credentials are missing/expired; re-run `opencode auth login`. |
+| `ProviderRequestError` in a result | DeepSeek credentials are missing/expired; re-run `opencode auth login`. |
+| `The configured OpenCode server ... requires OpenCode 2.x` | the bridge no longer speaks the V1 API; upgrade the server. |
 | `AGENT_NOT_FOUND` with an external server | add the four agents to that server's config or stop using `opencode.url`. |
 | `AGENT_TIMEOUT` | raise `timeouts.execution` or the `timeout` argument; consider a narrower task. |
 | `WORKSPACE_NOT_ALLOWED` | add the project to `workspace.allowedRoots` or clear the list. |

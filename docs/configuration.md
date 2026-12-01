@@ -54,8 +54,7 @@ the offending fields.
   },
   "agents": {
     "deepseek-coder": {
-      "model": "deepseek/deepseek-v4-pro",
-      "temperature": 0.1
+      "model": "deepseek/deepseek-v4-pro"
     }
   }
 }
@@ -69,10 +68,11 @@ the offending fields.
 | `autoStart` | `true` | Start a headless OpenCode server lazily on first use. |
 | `hostname` | `127.0.0.1` | Bind address for the started server. |
 | `port` | `0` | Port for the started server; `0` picks a free port. |
-| `startupTimeout` | `30000` | Milliseconds to wait for "server listening". |
+| `startupTimeout` | `30000` | Milliseconds to wait for the server to listen and its injected agents to load. |
 | `binary` | `null` | Explicit path to the OpenCode executable. |
-| `username` / `password` | `null` | HTTP basic auth for the server. Falls back to `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD`. |
-| `logLevel` | `null` | `DEBUG`, `INFO`, `WARN` or `ERROR` passed to `opencode serve`. |
+| `username` | `null` | Ignored. OpenCode 2 always uses the `opencode` user. |
+| `password` | `null` | HTTP basic auth password. Falls back to `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD`. A random password is generated for started servers when unset. |
+| `logLevel` | `null` | `DEBUG`, `INFO`, `WARN` or `ERROR`; passed to the server as the lowercase `OPENCODE_LOG_LEVEL`. |
 | `maxServers` | `4` | Maximum number of lazily started servers kept alive (LRU eviction of idle servers). |
 
 > **Network exposure:** leave `hostname` at `127.0.0.1`. Binding the OpenCode
@@ -129,7 +129,6 @@ Per-agent overrides keyed by agent name:
     "deepseek-coder": {
       "description": "Custom description",
       "model": "deepseek/deepseek-v4-pro",
-      "temperature": 0.1,
       "prompt": "Custom prompt text",
       "profile": "code",
       "enabled": true
@@ -141,6 +140,8 @@ Per-agent overrides keyed by agent name:
 - `profile` selects the permission profile (`read`, `review`, `code`, `test`) —
   use it when adding a custom agent that is not one of the four built-ins.
 - `enabled: false` removes an agent from `list_agents` and delegation.
+- `temperature` is accepted for compatibility but ignored: OpenCode 2 does not
+  send agent sampling options to the model.
 - Project-local markdown files in `.claude-opencode/agents/` take precedence
   over built-in prompts; config `agents` overrides take precedence over both.
 
@@ -162,21 +163,22 @@ opencode serve --port 4096
 ```
 
 In external-server mode the bridge cannot inject agent definitions or
-permissions. It calls `GET /agent` and refuses to delegate when the four
+permissions. It calls `GET /api/agent` and refuses to delegate when the four
 required agents are missing (`AGENT_NOT_FOUND`). Install them by copying the
 files from `agents/` into `.opencode/agents/` in the project, or run
 `claude-opencode init` and copy from `.claude-opencode/agents/`.
 
-Credentials in the URL (`http://user:pass@host:port`) or in `username`/`password`
-are sent as HTTP basic auth. Credentials from the environment are only used for
-auto-started servers, never for external URLs.
+Credentials in the URL (`http://opencode:pass@host:port`) or in `password`
+are sent as HTTP basic auth. OpenCode 2 always requires auth; if the external
+server generated a password, pass it here or in `OPENCODE_PASSWORD`.
 
 ## Environment variables
 
 | Variable | Purpose |
 | --- | --- |
 | `OPENCODE_BIN` | Path to the OpenCode executable. |
-| `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` | Basic auth for started or external servers. |
+| `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` | Basic auth password for started or external servers. |
+| `OPENCODE_SERVER_USERNAME` | Ignored; OpenCode 2 uses `opencode`. |
 | `OPENCODE_CONFIG_CONTENT` | Inherited inline OpenCode config; merged with the bridge's agent definitions. |
 | `CLAUDE_OPENCODE_CONFIG` | Extra config file with highest precedence. |
 | `CLAUDE_OPENCODE_STATE_DIR` | Where sessions and logs are stored. |

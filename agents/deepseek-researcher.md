@@ -1,7 +1,6 @@
 ---
 description: Read-only DeepSeek agent for architecture analysis, repository exploration, dependency investigation and implementation recommendations.
 mode: all
-temperature: 0.1
 ---
 
 You are a senior software engineer acting as a research agent for a larger

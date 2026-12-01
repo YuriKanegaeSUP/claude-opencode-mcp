@@ -8,8 +8,8 @@ cd claude-opencode-mcp
 npm install
 ```
 
-`opencode-ai` is an optional dependency, so a local OpenCode binary is usually
-available for end-to-end tests without a global install.
+`@opencode/cli` is an optional dependency, so a local OpenCode 2 binary is
+usually available for end-to-end tests without a global install.
 
 ## Scripts
 
@@ -33,10 +33,10 @@ tests/integration/   MCP server + tools against a fake OpenCode HTTP server
 tests/e2e/           real OpenCode + DeepSeek (opt-in)
 ```
 
-The integration suite (`tests/helpers/fake-opencode.ts`) implements the v1
-endpoints the bridge uses — health, agents, providers, sessions, messages,
-status, abort, diff, events — so the entire pipeline is exercised
-deterministically in about two seconds.
+The integration suite (`tests/helpers/fake-opencode.ts`) implements the V2
+endpoints the bridge uses — `/api/info`, agents, model defaults, sessions,
+messages, prompt, active, interrupt, diff, permissions and events — so the
+entire pipeline is exercised deterministically in about two seconds.
 
 ### Running end-to-end tests
 

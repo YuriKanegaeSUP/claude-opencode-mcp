@@ -4,7 +4,7 @@
 
 - Node.js 20 or newer
 - Claude Code (2.x)
-- OpenCode 1.18 or newer
+- OpenCode 2.x
 - A model provider authenticated in OpenCode (DeepSeek by default)
 
 ## Install the bridge
@@ -34,9 +34,9 @@ Or use `npx` in the Claude Code configuration (no global install):
 ## Install OpenCode
 
 ```bash
-npm install -g opencode-ai
+curl -fsSL https://opencode.ai/install | bash
 # or
-brew install sst/tap/opencode
+npm install -g @opencode/cli
 ```
 
 Verify:
@@ -50,7 +50,7 @@ The bridge searches for the executable in this order:
 1. `opencode.binary` in the bridge config
 2. the `OPENCODE_BIN` environment variable
 3. `opencode` on `PATH`
-4. `<package>/node_modules/.bin/opencode` (the `opencode-ai` optional dependency)
+4. `<package>/node_modules/.bin/opencode` (the `@opencode/cli` optional dependency; it also installs `opencode2`)
 5. `~/.opencode/bin/opencode`, `~/.local/bin/opencode`,
    `/opt/homebrew/bin/opencode`, `/usr/local/bin/opencode`
 

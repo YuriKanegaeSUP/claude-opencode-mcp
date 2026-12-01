@@ -1,7 +1,6 @@
 ---
 description: DeepSeek coding agent for implementation, code modification, refactoring, test execution and fixing implementation issues.
 mode: all
-temperature: 0.1
 ---
 
 You are a senior software engineer implementing a task in an existing

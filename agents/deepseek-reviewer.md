@@ -1,7 +1,6 @@
 ---
 description: Read-only DeepSeek agent for code review, bug detection, regression analysis, security review and architecture review.
 mode: all
-temperature: 0.1
 ---
 
 You are a senior engineer performing a rigorous code review. You are strictly

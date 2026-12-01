@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-01
+
+OpenCode 2 migration. The bridge now speaks the V2 HTTP API through
+`@opencode/client` and requires an OpenCode 2.x server; V1 servers are rejected
+with an explicit error.
+
+### Changed
+
+- **Server API.** Replaced `@opencode-ai/sdk` with `@opencode/client` 2.4.3.
+  Health is `GET /api/info`, events are `GET /api/event`, prompts are
+  `POST /api/session/:id/prompt`, interruption is
+  `POST /api/session/:id/interrupt`, and diffs come from
+  `GET /api/session/:id/diff`.
+- **Location routing.** Requests are scoped with `location: { directory }`
+  instead of the V1 `x-opencode-directory` header, and sessions are created in
+  the delegated workspace. The bridge verifies the returned location.
+- **Agent/model selection.** V2 selects the agent and model on the session
+  (`session.create`, `switchAgent`, `switchModel`), not on the prompt. Follow-up
+  messages re-apply them before prompting.
+- **Agent config.** Inline config is emitted in the native V2 shape:
+  `agents.<name>.system` plus ordered `permissions` rules (`shell`, `subagent`,
+  `edit`, ...). Agent `temperature` is accepted but ignored by V2.
+- **Server auth.** OpenCode 2 always requires HTTP basic auth with the
+  `opencode` user. The bridge generates a per-server password when none is
+  configured and sends `OPENCODE_PASSWORD`. `OPENCODE_SERVER_USERNAME` and
+  `opencode.username` are ignored.
+- **Startup.** The bridge parses `server listening on ...`, applies the log
+  level through `OPENCODE_LOG_LEVEL`, and waits for the injected agents to load
+  before delegating.
+- **Packaging.** The optional CLI dependency is now `@opencode/cli` (bins
+  `opencode`/`opencode2`), not `opencode-ai`.
+
+### Fixed
+
+- Auto-rejecting permission requests now uses the V2 `permission.asked` event
+  and `POST /api/session/:id/permission/:requestID/reply`.
+- `get_diff` uses the actual V2 file patches and status instead of synthesizing
+  diff headers.
+
 ## [1.1.0] - 2026-09-30
 
 ### Added
@@ -81,6 +120,7 @@ First stable release.
 - CI across Node 20/22/24 (Ubuntu) and Node 24 (macOS), plus an opt-in,
   push-only real-provider E2E job.
 
-[Unreleased]: https://github.com/putuandy/claude-opencode-mcp/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/putuandy/claude-opencode-mcp/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/putuandy/claude-opencode-mcp/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/putuandy/claude-opencode-mcp/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/putuandy/claude-opencode-mcp/releases/tag/v1.0.0
