@@ -14,6 +14,9 @@ const STALE_RUNNING_MS = 60 * 60 * 1000;
 
 export class SessionRegistry {
   private readonly sessions = new Map<string, AgentSession>();
+  // persist() merges the on-disk file back in, so a deletion needs a tombstone
+  // or the merge resurrects the record it just removed.
+  private readonly deleted = new Set<string>();
   private readonly file: string | null;
   private readonly logger: Logger;
 
@@ -66,7 +69,7 @@ export class SessionRegistry {
       const data = readJsonFileSync<RegistryFile>(this.file);
       if (data?.version === 1 && Array.isArray(data.sessions)) {
         for (const session of data.sessions) {
-          if (session?.id) onDisk.set(session.id, session);
+          if (session?.id && !this.deleted.has(session.id)) onDisk.set(session.id, session);
         }
       }
     } catch {
@@ -99,6 +102,7 @@ export class SessionRegistry {
   }
 
   upsert(session: AgentSession): AgentSession {
+    this.deleted.delete(session.id);
     this.sessions.set(session.id, session);
     this.persist();
     return session;
@@ -112,6 +116,7 @@ export class SessionRegistry {
       ...patch,
       updatedAt: new Date().toISOString(),
     };
+    this.deleted.delete(id);
     this.sessions.set(id, updated);
     this.persist();
     return updated;
@@ -122,9 +127,10 @@ export class SessionRegistry {
   }
 
   delete(id: string): boolean {
-    const deleted = this.sessions.delete(id);
-    if (deleted) this.persist();
-    return deleted;
+    if (!this.sessions.delete(id)) return false;
+    this.deleted.add(id);
+    this.persist();
+    return true;
   }
 
   list(): AgentSession[] {
