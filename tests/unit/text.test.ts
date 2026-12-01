@@ -75,16 +75,50 @@ describe("extractFindings", () => {
     ].join("\n");
     const findings = extractFindings(text);
     expect(findings.map((finding) => finding.title)).toEqual([
+      "Magic number for speed",
       "Music is scheduled but I couldn't hear it in the sandbox",
       "Add tests for the scoring logic",
-      "Magic number for speed",
     ]);
-    expect(findings[1]).toMatchObject({ file: "logic.js", line: 12 });
+    expect(findings[2]).toMatchObject({ file: "logic.js", line: 12 });
   });
 
-  it("ignores empty follow-up placeholders", () => {
-    expect(extractFindings("## Follow-ups\n- None.\n- N/A\n")).toEqual([]);
-    expect(extractFindings("## Follow ups\nNothing left to do.\n")).toEqual([]);
+  it("ignores empty follow-up placeholders, done tasks and sub-bullets", () => {
+    const text = [
+      "## Follow-ups",
+      "- None.",
+      "- **No follow-ups needed.**",
+      "- Nothing left to do.",
+      "- [x] Wire up music",
+      "- [ ] Add tests",
+      "  - for scoring",
+      "",
+      "```yaml",
+      "# follow-ups",
+      "- name: build",
+      "```",
+    ].join("\n");
+    expect(extractFindings(text).map((finding) => finding.title)).toEqual(["Add tests"]);
+  });
+
+  it("keeps real findings that start with None or Nothing", () => {
+    const findings = extractFindings(
+      "## Findings\n- [high] None of the handlers check auth (api.ts:10)\n",
+    );
+    expect(findings[0]?.title).toBe("None of the handlers check auth");
+  });
+
+  it("reads only the first findings section and puts findings before follow-ups", () => {
+    const followUps = Array.from({ length: 3 }, (_, index) => `- Follow-up ${index}`);
+    const text = [
+      "## Follow-ups",
+      ...followUps,
+      "## Findings",
+      "- [critical] RCE (x.ts:1)",
+      "## Bugs fixed",
+      "- Fixed null deref (a.ts:3)",
+    ].join("\n");
+    const findings = extractFindings(text, 2);
+    expect(findings.map((finding) => finding.title)).toEqual(["RCE", "Follow-up 0"]);
   });
 
   it("returns empty when there is no findings section", () => {
