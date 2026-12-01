@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import { BridgeError } from "../errors.js";
+import { apiModelRef } from "../opencode/run.js";
 import { createSessionRecord } from "../opencode/sessions.js";
 import type { PreparedRun } from "../opencode/setup.js";
 import type { AgentSession } from "../types/index.js";
@@ -19,15 +21,25 @@ export async function createDelegatedSession(
   const baseline = await captureGitBaseline(prepared.workspace.cwd);
   let opencodeId: string;
   try {
-    const result = await prepared.client.session.create({
-      body: { title: title?.trim() ? title.trim() : undefined },
+    const created = await prepared.client.api.session.create({
+      title: title?.trim() ? title.trim() : undefined,
+      agent: prepared.definition.name,
+      ...(prepared.model ? { model: apiModelRef(prepared.model) } : {}),
+      location: { directory: prepared.workspace.cwd },
     });
-    if (result.error || !result.data) {
-      throw new BridgeError("OPENCODE_ERROR", "OpenCode did not return a session id.", {
-        details: { error: result.error },
-      });
+    opencodeId = created.id;
+
+    const served = created.location?.directory;
+    if (served) {
+      const canonicalServed = await fs.promises.realpath(served).catch(() => served);
+      if (canonicalServed !== prepared.workspace.cwd) {
+        throw new BridgeError(
+          "WORKSPACE_MISMATCH",
+          `OpenCode created the session in ${canonicalServed} but the workspace is ${prepared.workspace.cwd}.`,
+          { details: { requested: prepared.workspace.cwd, served: canonicalServed } },
+        );
+      }
     }
-    opencodeId = result.data.id;
   } catch (error) {
     if (error instanceof BridgeError) throw error;
     throw new BridgeError(

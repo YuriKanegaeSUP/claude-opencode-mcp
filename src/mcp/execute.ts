@@ -2,7 +2,7 @@ import type { LoadedConfig, ResolvedConfig } from "../config/config.js";
 import { loadConfig } from "../config/config.js";
 import { BridgeError, isBridgeError } from "../errors.js";
 import type { OpenCodeManager } from "../opencode/manager.js";
-import { runPrompt } from "../opencode/run.js";
+import { apiModelRef, runPrompt } from "../opencode/run.js";
 import type { SessionRegistry } from "../opencode/sessions.js";
 import type { PreparedRun } from "../opencode/setup.js";
 import type { AgentSession, DelegateResult } from "../types/index.js";
@@ -52,11 +52,46 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
   ctx.manager.beginRun(prepared.serverKey, session.id);
 
   try {
+    // V2 selects the agent and model per session, not per prompt. Re-apply
+    // them before every run so permission overrides and config changes from
+    // send_message take effect on the existing session.
+    const api = prepared.client.api;
+    const agentName = session.promptAgent ?? session.agent;
+    try {
+      await api.session.switchAgent({ sessionID: session.id, agent: agentName });
+      if (prepared.model) {
+        await api.session.switchModel({
+          sessionID: session.id,
+          model: apiModelRef(prepared.model),
+        });
+      }
+    } catch (error) {
+      const record = error as { _tag?: string; name?: string; message?: string } | null;
+      const tag = record?._tag ?? record?.name ?? "";
+      if (tag === "AgentNotFoundError") {
+        throw new BridgeError("AGENT_NOT_FOUND", `OpenCode does not know agent: ${agentName}`, {
+          cause: error,
+        });
+      }
+      if (tag === "SessionNotFoundError") {
+        throw new BridgeError(
+          "OPENCODE_SESSION_NOT_FOUND",
+          `OpenCode no longer knows session ${session.id}.`,
+          { cause: error },
+        );
+      }
+      throw new BridgeError(
+        "OPENCODE_ERROR",
+        `Could not apply the session agent/model: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        { cause: error },
+      );
+    }
+
     const result = await runPrompt({
       client: prepared.client,
       sessionId: session.id,
-      agent: session.promptAgent ?? session.agent,
-      model: prepared.model,
       text: input.text,
       timeoutMs: input.timeoutMs,
       ...(progress ? { onProgress: progress } : {}),

@@ -1,8 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { OpencodeClient } from "@opencode-ai/sdk";
 import { z } from "zod";
 import { BridgeError } from "../../errors.js";
-import type { DiffResult } from "../../types/index.js";
+import type { WorkspaceClient } from "../../opencode/client.js";
+import type { OpenCodeFileDiff } from "../../types/index.js";
 import { diffSinceBaseline, type GitBaseline } from "../../util/git.js";
 import { requestId, truncate } from "../../util/text.js";
 import { type AppContext, assertSession, loadWorkspaceConfig } from "../execute.js";
@@ -24,13 +24,13 @@ function baselineFromSession(sessionBaseline: {
 }
 
 async function opencodeDiff(
-  client: OpencodeClient,
+  client: WorkspaceClient,
   sessionId: string,
-): Promise<DiffResult["opencodeDiff"] | null> {
+): Promise<OpenCodeFileDiff[] | null> {
   try {
-    const result = await client.session.diff({ path: { id: sessionId } });
-    if (result.error || !result.data || result.data.length === 0) return null;
-    return result.data;
+    const result = await client.api.session.diff({ sessionID: sessionId });
+    if (!result || result.length === 0) return null;
+    return result;
   } catch {
     return null;
   }
@@ -65,12 +65,13 @@ export function registerGetDiff(server: McpServer, ctx: AppContext): void {
             file: entry.file,
             additions: entry.additions,
             deletions: entry.deletions,
-            status: "modified" as const,
+            status: entry.status,
           }));
           const rendered = fromOpencode
-            .map(
-              (entry) =>
-                `diff --git a/${entry.file} b/${entry.file}\n--- a/${entry.file}\n+++ b/${entry.file}\n@@ +${entry.additions} -${entry.deletions} @@`,
+            .map((entry) =>
+              entry.patch
+                ? entry.patch
+                : `diff --git a/${entry.file} b/${entry.file}\n--- a/${entry.file}\n+++ b/${entry.file}\n@@ +${entry.additions} -${entry.deletions} @@`,
             )
             .join("\n");
           const truncated = truncate(rendered, config.limits.diffChars);
