@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { createLogger } from "../../src/util/logger.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createLogger, defaultLogFile, stateDirectory } from "../../src/util/logger.js";
 
 function captureStderr(run: () => void): string {
   const writes: string[] = [];
@@ -53,5 +56,52 @@ describe("logger redaction", () => {
       logger.error("should not appear");
     });
     expect(output).toBe("");
+  });
+});
+
+describe("logger file output", () => {
+  it("rotates the log file once it exceeds the size cap", async () => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "co-log-"));
+    try {
+      const file = path.join(dir, "logs", "bridge.log");
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(file, "x".repeat(5 * 1024 * 1024 + 1));
+
+      const logger = createLogger({ level: "info", file });
+      logger.info("after rotation");
+
+      const rotated = await fs.promises
+        .stat(`${file}.1`)
+        .then(() => true)
+        .catch(() => false);
+      expect(rotated).toBe(true);
+      expect(await fs.promises.readFile(file, "utf8")).toContain("after rotation");
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves the state directory from the environment", () => {
+    const previous = process.env.CLAUDE_OPENCODE_STATE_DIR;
+    process.env.CLAUDE_OPENCODE_STATE_DIR = "relative-state";
+    try {
+      expect(stateDirectory()).toBe(path.resolve("relative-state"));
+      expect(defaultLogFile()).toBe(path.join(path.resolve("relative-state"), "bridge.log"));
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_OPENCODE_STATE_DIR;
+      else process.env.CLAUDE_OPENCODE_STATE_DIR = previous;
+    }
+  });
+
+  it("falls back to the home state directory without an override", () => {
+    const previous = process.env.CLAUDE_OPENCODE_STATE_DIR;
+    delete process.env.CLAUDE_OPENCODE_STATE_DIR;
+    try {
+      expect(defaultLogFile()).toBe(
+        path.join(os.homedir(), ".local", "state", "claude-opencode-mcp", "bridge.log"),
+      );
+    } finally {
+      if (previous !== undefined) process.env.CLAUDE_OPENCODE_STATE_DIR = previous;
+    }
   });
 });

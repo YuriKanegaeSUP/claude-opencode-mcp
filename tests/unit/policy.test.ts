@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { DEFAULT_CONFIG, SecurityConfigSchema } from "../../src/config/config.js";
-import { buildPermissionRules, PROFILE_CAPABILITIES } from "../../src/security/policy.js";
+import {
+  buildPermissionRules,
+  PROFILE_CAPABILITIES,
+  profileForAgent,
+  profileForCapabilities,
+} from "../../src/security/policy.js";
 import type { PermissionAction, PermissionRule } from "../../src/types/index.js";
 
 function ruleIndex(
@@ -98,5 +103,39 @@ describe("profile capabilities", () => {
     });
     expect(PROFILE_CAPABILITIES.code).toEqual({ readOnly: false, canEdit: true, canRunBash: true });
     expect(PROFILE_CAPABILITIES.test).toEqual({ readOnly: true, canEdit: false, canRunBash: true });
+  });
+});
+
+describe("profile selection", () => {
+  it("maps capability combinations onto profiles", () => {
+    expect(profileForCapabilities(true, true)).toBe("code");
+    expect(profileForCapabilities(true, false)).toBe("edit");
+    expect(profileForCapabilities(false, true)).toBe("test");
+    expect(profileForCapabilities(false, false)).toBe("read");
+  });
+
+  it("maps the built-in agent names onto profiles", () => {
+    expect(profileForAgent("deepseek-researcher")).toBe("read");
+    expect(profileForAgent("deepseek-reviewer")).toBe("review");
+    expect(profileForAgent("deepseek-coder")).toBe("code");
+    expect(profileForAgent("deepseek-tester")).toBe("test");
+    expect(profileForAgent("custom-agent")).toBeNull();
+  });
+
+  it("skips sensitive-file rules when env protection is off", () => {
+    const security = SecurityConfigSchema.parse({ protectEnvFiles: false });
+    const rules = buildPermissionRules("code", security);
+    expect(rules.some((rule) => rule.resource === ".env")).toBe(false);
+  });
+
+  it("denies external directories unless explicitly allowed", () => {
+    const denied = buildPermissionRules("code", DEFAULT_CONFIG.security);
+    expect(hasRule(denied, "external_directory", "*", "deny")).toBe(true);
+
+    const allowed = buildPermissionRules(
+      "code",
+      SecurityConfigSchema.parse({ externalDirectory: "allow" }),
+    );
+    expect(allowed.some((rule) => rule.action === "external_directory")).toBe(false);
   });
 });

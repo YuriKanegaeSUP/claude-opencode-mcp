@@ -10,7 +10,7 @@ Thanks for your interest in `claude-opencode-mcp`! Full guidelines live in
 git clone https://github.com/putuandy/claude-opencode-mcp.git
 cd claude-opencode-mcp
 bun install
-bun run lint && bun run typecheck && bun run test && bun run build
+bun run lint && bun run typecheck && bun run test:coverage && bun run dup:check && bun run build
 ```
 
 ## Before you open a pull request
@@ -20,6 +20,9 @@ bun run lint && bun run typecheck && bun run test && bun run build
 - Never write into a user's repository outside `.claude-opencode/`.
 - Keep the provider configurable; DeepSeek is only a default.
 - Add or update tests and documentation for behavior changes.
+- Keep the three CI gates green: 90% coverage per file, <2% duplication in
+  `src/`, and cognitive complexity ≤20 per function (see
+  [docs/development.md](docs/development.md#quality-gates)).
 - Run the gate above and, for integration changes, the real E2E suite:
 
   ```bash

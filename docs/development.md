@@ -23,8 +23,10 @@ bridge and its tests run on Bun.
 | `bun run lint:fix` | Biome check with safe fixes. |
 | `bun run format` | Biome format. |
 | `bun run test` | Unit + integration tests with `bun test` (no OpenCode needed). |
+| `bun run test:coverage` | Same suite with coverage; enforces the 90% gate (see below). |
 | `bun run test:watch` | `bun test` in watch mode. |
 | `bun run test:e2e` | Build + real OpenCode/DeepSeek E2E tests (opt-in). |
+| `bun run dup:check` | jscpd over `src/`; fails above 2% duplicated lines. |
 | `bun run dev` | Run the MCP server from source with Bun. |
 
 ## Test layers
@@ -63,15 +65,31 @@ CLAUDE_OPENCODE_E2E_MODEL=deepseek/deepseek-flash bun run test:e2e
 
 These tests make real model calls and take tens of seconds to minutes.
 
+## Quality gates
+
+CI fails when any of these regresses:
+
+| Gate | Where | Limit |
+| --- | --- | --- |
+| Coverage | `bunfig.toml` → `coverageThreshold` | 90% of the **lines and functions of every file** under `src/` |
+| Duplication | `bun run dup:check` (jscpd) | 2% duplicated lines in `src/` |
+| Cognitive complexity | `biome.json` → `complexity.noExcessiveCognitiveComplexity` | 20 per function in `src/` (tests excluded) |
+
+Bun's `coverageThreshold` is **per file**, not global: a single file below 90%
+fails the run. It also fails silently — the run ends with `exit 1` and no
+message, so look at the coverage table for the offending file. Coverage only
+covers files the tests import, and `tests/**` is excluded from the report.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - **test** job — a single Ubuntu runner with Node 24 and Bun 1.3.14:
-  `bun install --frozen-lockfile`, `bun run lint`, `bun run typecheck`,
-  `bun run test`, `bun run build`, an executable smoke test (`--version`,
-  `--help`) and `bun pm pack --dry-run`. Node 24 is present only for the
-  optional `@opencode/cli` postinstall.
+  `bun install --frozen-lockfile`, `bun run lint` (includes the complexity
+  gate), `bun run typecheck`, `bun run test:coverage` (includes the coverage
+  gate), `bun run dup:check`, `bun run build`, an executable smoke test
+  (`--version`, `--help`) and `bun pm pack --dry-run`. Node 24 is present only
+  for the optional `@opencode/cli` postinstall.
 - **e2e** job — opt-in and **push-only** (fork PRs never see secrets). Set the
   repository variable `CLAUDE_OPENCODE_E2E=1` and the secret
   `OPENCODE_AUTH_JSON` (contents of a valid OpenCode `auth.json`) to run the
@@ -124,7 +142,7 @@ Add a markdown file under `agents/` and a profile mapping in
 ## Release checklist
 
 ```bash
-bun run lint && bun run typecheck && bun run test && bun run build
+bun run lint && bun run typecheck && bun run test:coverage && bun run dup:check && bun run build
 bun run test:e2e                 # requires OpenCode + provider credentials
 CLAUDE_OPENCODE_E2E_WORKFLOW=1 bun run test:e2e
 bun pm pack --dry-run

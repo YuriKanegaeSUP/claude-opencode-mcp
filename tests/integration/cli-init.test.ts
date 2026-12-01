@@ -76,4 +76,62 @@ describe("claude-opencode init", () => {
       "custom prompt",
     );
   }, 120_000);
+
+  it("fails when the project directory does not exist", async () => {
+    const missing = path.join(os.tmpdir(), `co-missing-${Date.now()}`);
+    expect(await runInit({ dir: missing })).toBe(1);
+  }, 60_000);
+
+  it("fails when the workspace cannot be validated", async () => {
+    const project = await tempProject();
+    await fs.promises.mkdir(path.join(project, ".claude-opencode"), { recursive: true });
+    await fs.promises.writeFile(
+      path.join(project, ".claude-opencode", "config.json"),
+      JSON.stringify({ workspace: { allowedRoots: [path.join(project, "definitely-missing")] } }),
+    );
+    expect(await runInit({ dir: project })).toBe(1);
+  }, 60_000);
+
+  it("warns about missing MCP config and providers without failing", async () => {
+    const project = await tempProject();
+    const binDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "co-bin-"));
+    const binary = path.join(binDir, "opencode-stub");
+    await fs.promises.writeFile(
+      binary,
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.4.3"; exit 0; fi\necho "no providers"\n',
+    );
+    await fs.promises.chmod(binary, 0o755);
+    tempDirs.push(binDir);
+
+    const previous = process.env.OPENCODE_BIN;
+    process.env.OPENCODE_BIN = binary;
+    try {
+      expect(await runInit({ dir: project })).toBe(0);
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODE_BIN;
+      else process.env.OPENCODE_BIN = previous;
+    }
+    // Without --write-mcp the project is left untouched.
+    expect(
+      await fs.promises
+        .access(path.join(project, ".mcp.json"))
+        .then(() => true)
+        .catch(() => false),
+    ).toBe(false);
+  }, 120_000);
+
+  it("merges into an existing .mcp.json and honours --force", async () => {
+    const project = await tempProject();
+    await fs.promises.writeFile(
+      path.join(project, ".mcp.json"),
+      JSON.stringify({ mcpServers: { other: { command: "x" } }, keep: true }),
+    );
+    const code = await runInit({ dir: project, writeMcp: true, force: true });
+    expect(code === 0 || code === 1).toBe(true);
+
+    const mcp = JSON.parse(await fs.promises.readFile(path.join(project, ".mcp.json"), "utf8"));
+    expect(mcp.keep).toBe(true);
+    expect(mcp.mcpServers.other.command).toBe("x");
+    expect(mcp.mcpServers.opencode.command).toBe("bunx");
+  }, 120_000);
 });
