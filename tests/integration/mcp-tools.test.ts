@@ -548,6 +548,38 @@ describe("get_diff", () => {
     expect(diff.diff).toContain("+export const a = 2;");
   });
 
+  it("counts files from edit tool calls when the workspace is not a git repo", async () => {
+    const workspace = await tempDir("co-nogit-");
+    await setupApp({
+      fakeOptions: {
+        onPrompt: () => ({
+          text: "Created files.",
+          toolCalls: [
+            { name: "write", input: { path: "logic.js", content: "" } },
+            { name: "write", input: { path: path.join(workspace, "test.js"), content: "" } },
+            { name: "edit", input: { path: "logic.js", oldString: "a", newString: "b" } },
+            {
+              name: "apply_patch",
+              input: {
+                patchText: "*** Begin Patch\n*** Add File: index.html\n+<p></p>\n*** End Patch",
+              },
+            },
+            { name: "read", input: { path: "other.js" } },
+          ],
+        }),
+      },
+    });
+
+    const delegated = parse(
+      await client.callTool({
+        name: "delegate_task",
+        arguments: { cwd: workspace, agent: "deepseek-coder", task: "Create three files" },
+      }),
+    );
+    expect(delegated.status).toBe("completed");
+    expect(delegated.files_changed).toBe(3);
+  });
+
   it("reports DIFF_UNAVAILABLE when the workspace is not a git repo", async () => {
     await setupApp({});
     const workspace = await tempDir();
