@@ -15,7 +15,7 @@ export const DELEGATE_TASK_DESCRIPTION = [
   "The agent explores the repository itself and returns a concise summary plus structured findings.",
   "Every agent can be granted or denied edits and shell access per call with allow_edits / allow_bash;",
   "grants still enforce the bridge security policy (sensitive-file protection for edits, no git history changes for shell).",
-  "Returns { status, session_id, summary, findings, files_changed }.",
+  "Returns { status, session_id, summary, findings, files_changed }; files_changed is null when it cannot be determined.",
 ].join(" ");
 
 export function registerDelegateTask(server: McpServer, ctx: AppContext): void {

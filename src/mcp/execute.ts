@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { SessionMessageInfo } from "@opencode/client";
 import type { LoadedConfig, ResolvedConfig } from "../config/config.js";
@@ -8,7 +9,7 @@ import type { OpenCodeManager } from "../opencode/manager.js";
 import { apiModelRef, runPrompt } from "../opencode/run.js";
 import type { SessionRegistry } from "../opencode/sessions.js";
 import type { PreparedRun } from "../opencode/setup.js";
-import type { AgentSession, DelegateResult } from "../types/index.js";
+import type { AgentSession, DelegateResult, OpenCodeFileDiff } from "../types/index.js";
 import { diffSinceBaseline, type GitBaseline } from "../util/git.js";
 import type { Logger } from "../util/logger.js";
 import { truncate } from "../util/text.js";
@@ -170,14 +171,17 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
 
 /**
  * Files the session changed: a git diff against the creation baseline, or,
- * outside git (no baseline, and OpenCode reports no diff), the distinct paths
- * touched by completed edit tool calls. `null` means the count is unknown.
+ * outside git, OpenCode's session diff and then the distinct paths touched by
+ * completed edit tool calls (shell edits are not seen). `null` means unknown.
  */
 export async function countChangedFiles(
   session: AgentSession,
   client: WorkspaceClient,
 ): Promise<number | null> {
-  if (!session.baseline) return countToolEditedFiles(client, session);
+  if (!session.baseline) {
+    const fromOpencode = await opencodeDiff(client, session.id);
+    return fromOpencode ? fromOpencode.length : countToolEditedFiles(client, session);
+  }
   const baseline: GitBaseline = {
     head: session.baseline.head,
     stashRef: session.baseline.stashRef,
@@ -196,6 +200,20 @@ export async function countChangedFiles(
   }
 }
 
+/** OpenCode's own session diff, or null when it is empty or unavailable. */
+export async function opencodeDiff(
+  client: WorkspaceClient,
+  sessionId: string,
+): Promise<OpenCodeFileDiff[] | null> {
+  try {
+    const result = await client.api.session.diff({ sessionID: sessionId });
+    if (!result || result.length === 0) return null;
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 const MAX_MESSAGE_PAGES = 20;
 
 async function countToolEditedFiles(
@@ -208,6 +226,7 @@ async function countToolEditedFiles(
     for (let page = 0; page < MAX_MESSAGE_PAGES; page += 1) {
       const result = await client.api.message.list({
         sessionID: session.id,
+        type: "assistant",
         limit: 200,
         order: "asc",
         ...(cursor ? { cursor } : {}),
@@ -216,10 +235,12 @@ async function countToolEditedFiles(
       cursor = result.cursor?.next ?? undefined;
       if (!cursor) break;
     }
+    // A history longer than the page cap would give an undercount.
+    if (cursor) return null;
+    return filesFromToolCalls(messages, session.cwd).size;
   } catch {
     return null;
   }
-  return filesFromToolCalls(messages, session.cwd).size;
 }
 
 const PATCH_FILE_LINE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm;
@@ -232,14 +253,24 @@ export function filesFromToolCalls(messages: SessionMessageInfo[], cwd: string):
     for (const part of message.content) {
       if (part.type !== "tool" || part.state.status !== "completed") continue;
       for (const file of editedPaths(part.name, part.state.input)) {
-        files.add(path.resolve(cwd, file));
+        files.add(canonicalPath(path.resolve(cwd, file)));
       }
     }
   }
   return files;
 }
 
-function editedPaths(tool: string, input: Record<string, unknown>): string[] {
+/** Resolve symlinked parents (e.g. macOS /var -> /private/var); the file itself may be gone. */
+function canonicalPath(file: string): string {
+  try {
+    return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+  } catch {
+    return file;
+  }
+}
+
+function editedPaths(tool: string, input: Record<string, unknown> | null): string[] {
+  if (!input || typeof input !== "object") return [];
   if (tool === "edit" || tool === "write") {
     const file = input.path ?? input.filePath;
     return typeof file === "string" && file ? [file] : [];

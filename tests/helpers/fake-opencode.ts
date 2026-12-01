@@ -229,7 +229,7 @@ export class FakeOpenCode {
       text: `FAKE DONE: ${text.slice(0, 80)}`,
     };
 
-    if ((response.toolStep || response.toolCalls) && !session.aborted) {
+    if ((response.toolStep || response.toolCalls?.length) && !session.aborted) {
       const calls = response.toolCalls ?? [{ name: "read", input: { filePath: "README.md" } }];
       session.messages.push(
         this.assistantMessage(

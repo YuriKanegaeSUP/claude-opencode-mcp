@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `files_changed` is no longer always `0` outside a git repository. It falls
+  back to OpenCode's session diff, then to the files touched by `edit`,
+  `write` and `apply_patch` calls. It is now `null` (not `0`) when the count
+  cannot be determined (#3).
+
 ## [2.0.0] - 2026-12-01
 
 OpenCode 2 migration. The bridge now speaks the V2 HTTP API through
