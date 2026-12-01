@@ -1,5 +1,3 @@
-import type { FileDiff } from "@opencode-ai/sdk";
-
 /** The resolved, validated workspace a delegated agent operates in. */
 export interface AgentWorkspace {
   /** Canonical (realpath) absolute directory the agent works in. */
@@ -86,15 +84,19 @@ export interface AgentInfo {
 }
 
 export type PermissionAction = "allow" | "ask" | "deny";
-export type PermissionRule = PermissionAction | Record<string, PermissionAction>;
-export type PermissionConfig = Record<string, PermissionRule>;
+
+/** One ordered OpenCode 2 permission rule; the last matching rule wins. */
+export interface PermissionRule {
+  action: string;
+  resource: string;
+  effect: PermissionAction;
+}
 
 export interface AgentDefinition {
   name: string;
   description: string;
   mode: "primary" | "subagent" | "all";
   prompt: string;
-  permission: PermissionConfig;
   model: string | null;
   temperature?: number;
   /** Permission profile override (only honoured for project/configured agents). */
@@ -134,5 +136,15 @@ export interface DiffResult {
   truncated: boolean;
   note?: string;
   /** Raw OpenCode file diffs, when available. */
-  opencodeDiff?: FileDiff[];
+  opencodeDiff?: OpenCodeFileDiff[];
+}
+
+/** Shape of `GET /api/session/{id}/diff` in OpenCode 2. */
+export interface OpenCodeFileDiff {
+  file: string;
+  patch: string;
+  additions: number;
+  deletions: number;
+  status: "added" | "deleted" | "modified";
+  more?: true;
 }

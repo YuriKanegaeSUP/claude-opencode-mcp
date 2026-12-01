@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import type { OpencodeClient } from "@opencode-ai/sdk";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
 import { deepMerge, type ResolvedConfig } from "../config/config.js";
 import { BridgeError } from "../errors.js";
 import type { Logger } from "../util/logger.js";
@@ -7,8 +8,11 @@ import { BinaryResolver, type ResolveBinaryOptions } from "./binary.js";
 import {
   type AuthCredentials,
   createWorkspaceClient,
-  fetchHealth,
+  locationOf,
   normalizeBaseUrl,
+  probeServer,
+  type ServerProbe,
+  type WorkspaceClient,
 } from "./client.js";
 import { PermissionWatcher } from "./permission-watcher.js";
 
@@ -33,7 +37,7 @@ interface ServerRecord {
   lastUsedAt: number;
   activeRuns: number;
   configHash: string;
-  clients: Map<string, OpencodeClient>;
+  clients: Map<string, WorkspaceClient>;
   watcher: PermissionWatcher | null;
   dead: boolean;
   stderr: string[];
@@ -85,7 +89,7 @@ function mergeInlineConfig(
       // ignore malformed inherited config content
     }
   }
-  return JSON.stringify(deepMerge(base, { agent: agentConfig }));
+  return JSON.stringify(deepMerge(base, { agents: agentConfig }));
 }
 
 export class OpenCodeManager {
@@ -106,10 +110,17 @@ export class OpenCodeManager {
   }
 
   resolveAuth(config: ResolvedConfig): AuthCredentials | null {
-    const password = config.opencode.password ?? this.env.OPENCODE_SERVER_PASSWORD ?? null;
+    const password =
+      config.opencode.password ??
+      this.env.OPENCODE_PASSWORD ??
+      this.env.OPENCODE_SERVER_PASSWORD ??
+      null;
     if (!password) return null;
-    const username = config.opencode.username ?? this.env.OPENCODE_SERVER_USERNAME ?? "opencode";
-    return { username, password };
+    if (config.opencode.username) {
+      this.logger.debug("opencode.username is ignored; OpenCode 2 always uses the 'opencode' user");
+    }
+    // OpenCode 2 removed OPENCODE_SERVER_USERNAME; the username is always opencode.
+    return { username: "opencode", password };
   }
 
   /** Ensure an OpenCode server exists for the workspace and return its record key. */
@@ -145,7 +156,7 @@ export class OpenCodeManager {
     return `local:${input.cwd}`;
   }
 
-  async clientFor(input: EnsureServerInput): Promise<OpencodeClient> {
+  async clientFor(input: EnsureServerInput): Promise<WorkspaceClient> {
     const key = await this.ensure(input);
     const record = this.servers.get(key);
     if (!record) {
@@ -169,7 +180,7 @@ export class OpenCodeManager {
    * Used by read-only tools (get_session, get_diff, abort_session) that must
    * not start an OpenCode process as a side effect.
    */
-  existingClient(cwd: string): OpencodeClient | null {
+  existingClient(cwd: string): WorkspaceClient | null {
     for (const record of this.servers.values()) {
       if (record.dead) continue;
       if (!record.external && record.cwd !== cwd) continue;
@@ -209,8 +220,9 @@ export class OpenCodeManager {
     const parsed = new URL(rawUrl);
     let auth = this.resolveAuth(input.config);
     if (parsed.username || parsed.password) {
+      // OpenCode 2 removed the configurable username; it is always `opencode`.
       auth = {
-        username: decodeURIComponent(parsed.username || "opencode"),
+        username: "opencode",
         password: decodeURIComponent(parsed.password),
       };
       parsed.username = "";
@@ -231,8 +243,15 @@ export class OpenCodeManager {
     if (!health) {
       throw new BridgeError(
         "OPENCODE_UNAVAILABLE",
-        `Could not reach the configured OpenCode server at ${baseUrl}.`,
+        `Could not reach the configured OpenCode server at ${baseUrl}. OpenCode 2 requires HTTP basic auth; set opencode.password or OPENCODE_PASSWORD.`,
         { details: { url: baseUrl } },
+      );
+    }
+    if (health.apiVersion !== 2) {
+      throw new BridgeError(
+        "OPENCODE_UNAVAILABLE",
+        `The configured OpenCode server at ${baseUrl} reports version ${health.version}. This bridge requires OpenCode 2.x.`,
+        { details: { url: baseUrl, version: health.version } },
       );
     }
 
@@ -275,27 +294,57 @@ export class OpenCodeManager {
       record.clients.get(cwd) ??
       createWorkspaceClient({ baseUrl: record.baseUrl, directory: cwd, auth: record.auth });
     record.clients.set(cwd, client);
-    let available: Set<string>;
-    try {
-      const result = await client.app.agents();
-      available = new Set((result.data ?? []).map((agent) => agent.name));
-    } catch (error) {
+
+    // Locations initialize lazily in V2: an empty or partial agent list means
+    // the server has not finished loading this workspace's configuration yet.
+    // Wait for the required agents briefly in both modes; a locally spawned
+    // server gets the full startup timeout because its config is injected.
+    let result: Awaited<ReturnType<typeof client.api.agent.list>> | null = null;
+    let available = new Set<string>();
+    let lastError: unknown = null;
+    const deadline =
+      Date.now() +
+      (record.external ? 5_000 : Math.max(15_000, input.config.opencode.startupTimeout));
+    while (Date.now() < deadline) {
+      try {
+        result = await client.api.agent.list({ location: locationOf(client) });
+        available = new Set(result.data.map((agent) => agent.name));
+        if (required.every((name) => available.has(name))) break;
+      } catch (error) {
+        lastError = error;
+      }
+      await delay(300);
+    }
+    if (!result) {
       throw new BridgeError(
         "OPENCODE_UNAVAILABLE",
-        `Could not list agents from the external OpenCode server: ${
-          error instanceof Error ? error.message : String(error)
+        `Could not list agents from the OpenCode server: ${
+          lastError instanceof Error ? lastError.message : "the location did not become ready"
         }`,
-        { cause: error },
+        { cause: lastError ?? undefined },
       );
     }
+
+    const served = result.location?.directory;
+    if (served) {
+      const canonicalServed = await fs.promises.realpath(served).catch(() => served);
+      if (canonicalServed !== cwd) {
+        throw new BridgeError(
+          "WORKSPACE_MISMATCH",
+          `OpenCode is serving ${canonicalServed} but the workspace is ${cwd}.`,
+          { details: { requested: cwd, served: canonicalServed } },
+        );
+      }
+    }
+
     const missing = required.filter((name) => !available.has(name));
     if (missing.length > 0) {
       throw new BridgeError(
         "AGENT_NOT_FOUND",
         [
-          `The external OpenCode server is missing required agent(s): ${missing.join(", ")}.`,
+          `The OpenCode server is missing required agent(s): ${missing.join(", ")}.`,
           "Add them to the server's OpenCode configuration (for example .opencode/agents/)",
-          "or run `claude-opencode init` to materialize the agent definitions,",
+          "or run `claude-opencode init` and copy .claude-opencode/agents/ to .opencode/agents/,",
           "or let the bridge start its own server by unsetting opencode.url.",
         ].join(" "),
         { details: { missing, url: record.baseUrl } },
@@ -326,7 +375,12 @@ export class OpenCodeManager {
     }
 
     const binary = await this.resolver.resolve(input.config.opencode.binary);
-    const auth = this.resolveAuth(input.config);
+    // OpenCode 2 always requires HTTP basic auth; generate a per-server
+    // password when the bridge config does not supply one.
+    const auth = this.resolveAuth(input.config) ?? {
+      username: "opencode",
+      password: randomBytes(24).toString("hex"),
+    };
     const stderr: string[] = [];
     const { url, process: child } = await this.spawnServer(input, binary.command, auth, stderr);
 
@@ -346,6 +400,14 @@ export class OpenCodeManager {
         "OPENCODE_UNAVAILABLE",
         `OpenCode server started at ${url} but never became healthy.`,
         { details: { url, stderr: stderr.join("").slice(-2000) } },
+      );
+    }
+    if (health.apiVersion !== 2) {
+      child.kill("SIGKILL");
+      throw new BridgeError(
+        "OPENCODE_UNAVAILABLE",
+        `OpenCode ${health.version} was started at ${url}, but this bridge requires OpenCode 2.x.`,
+        { details: { url, version: health.version } },
       );
     }
 
@@ -371,6 +433,12 @@ export class OpenCodeManager {
       stderr,
     };
     this.servers.set(key, record);
+    try {
+      await this.assertAgentsAvailable(record, input, input.cwd);
+    } catch (error) {
+      await this.stop(key);
+      throw error;
+    }
 
     child.on("exit", (code, signal) => {
       record!.dead = true;
@@ -411,17 +479,22 @@ export class OpenCodeManager {
       `--hostname=${config.opencode.hostname}`,
       `--port=${config.opencode.port}`,
     ];
-    if (config.opencode.logLevel) args.push(`--log-level=${config.opencode.logLevel}`);
 
     const childEnv: NodeJS.ProcessEnv = { ...this.env };
     delete childEnv.OPENCODE_CLIENT;
+    delete childEnv.OPENCODE_SERVER_USERNAME;
+    delete childEnv.OPENCODE_SERVER_PASSWORD;
     childEnv.OPENCODE_CONFIG_CONTENT = mergeInlineConfig(
       this.env.OPENCODE_CONFIG_CONTENT,
       input.agentConfig,
     );
+    if (config.opencode.logLevel) {
+      // V2 removed the `logLevel` config field and only accepts lowercase
+      // values for the flag; the environment variable is the stable surface.
+      childEnv.OPENCODE_LOG_LEVEL = config.opencode.logLevel.toLowerCase();
+    }
     if (auth) {
-      childEnv.OPENCODE_SERVER_USERNAME = auth.username;
-      childEnv.OPENCODE_SERVER_PASSWORD = auth.password;
+      childEnv.OPENCODE_PASSWORD = auth.password;
     }
 
     const child = spawn(command, args, {
@@ -479,8 +552,8 @@ export class OpenCodeManager {
         output += chunk.toString("utf8");
         const lines = output.split("\n");
         for (const line of lines) {
-          if (line.startsWith("opencode server listening")) {
-            const match = line.match(/on\s+(https?:\/\/\S+)/);
+          if (line.includes("server listening on")) {
+            const match = line.match(/server listening on\s+(https?:\/\/\S+)/);
             if (match?.[1]) {
               const url = normalizeBaseUrl(match[1]);
               finish(() => resolve({ url, process: child }));
@@ -523,19 +596,19 @@ export class OpenCodeManager {
   private async tryHealth(
     baseUrl: string,
     auth: AuthCredentials | null,
-  ): Promise<{ healthy: boolean; version: string } | null> {
-    return fetchHealth(baseUrl, auth);
+  ): Promise<ServerProbe | null> {
+    return probeServer(baseUrl, auth);
   }
 
   private async waitForHealth(
     baseUrl: string,
     auth: AuthCredentials | null,
-  ): Promise<{ healthy: boolean; version: string } | null> {
-    for (let attempt = 0; attempt < 15; attempt += 1) {
+  ): Promise<ServerProbe | null> {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
       if (this.stopping) return null;
       const health = await this.tryHealth(baseUrl, auth);
       if (health) return health;
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await delay(300);
     }
     return null;
   }
@@ -647,4 +720,8 @@ export class OpenCodeManager {
     }
     this.children.clear();
   }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
