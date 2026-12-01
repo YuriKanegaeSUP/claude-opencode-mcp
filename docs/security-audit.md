@@ -14,7 +14,7 @@
    `shell: true`, `eval`, `new Function`, non-local `http://` endpoints.
 3. Secret scan of the repository (API-key and private-key patterns) and a scan
    for machine-specific paths in shipped files.
-4. Dependency audit: `npm audit` and `npm audit --omit=dev`.
+4. Dependency audit: `bun audit` and `bun pm scan`.
 5. Review of the permission model against the documented threat model,
    including how a model could bypass intended restrictions.
 6. Review of CI workflows for secret exposure and fork safety.
@@ -67,12 +67,12 @@ redaction, and dependency freshness via CI.
 ## Reproducing
 
 ```bash
-npm audit --omit=dev
-npm audit
+bun audit
+bun pm scan
 grep -rEn "exec\(|execSync|shell: true|eval\(|new Function\(" src/
 grep -rEn "sk-[a-zA-Z0-9]{20,}|BEGIN (RSA|OPENSSH|EC) PRIVATE" .
-npm test
-npm run test:e2e        # real OpenCode + provider required
+bun run test
+bun run test:e2e        # real OpenCode + provider required
 ```
 
 ## Reporting

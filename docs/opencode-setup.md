@@ -5,7 +5,8 @@ and provider execution all come from OpenCode. It does not reimplement any of
 that.
 
 This bridge targets **OpenCode 2.x** (tested against 2.4.3). The V1 HTTP API and
-`@opencode-ai/sdk` are no longer supported.
+`@opencode-ai/sdk` are no longer supported. The bridge runs on **Bun 1.3+** on
+Linux and macOS.
 
 ## Install
 

@@ -18,21 +18,21 @@ Thanks for helping improve claude-opencode-mcp.
 ## Workflow
 
 1. Fork and branch.
-2. `npm install`
+2. `bun install`
 3. Make the change with tests.
 4. Run the full gate:
 
    ```bash
-   npm run lint
-   npm run typecheck
-   npm test
-   npm run build
+   bun run lint
+   bun run typecheck
+   bun run test
+   bun run build
    ```
 
 5. If your change touches the OpenCode integration, run the real E2E suite:
 
    ```bash
-   CLAUDE_OPENCODE_E2E=1 npm run test:e2e
+   CLAUDE_OPENCODE_E2E=1 bun run test:e2e
    ```
 
 6. Open a pull request describing the problem, the change, and how you
