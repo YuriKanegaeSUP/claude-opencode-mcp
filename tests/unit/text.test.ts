@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { extractFindings, oneLine, stripAnsi, truncate } from "../../src/util/text.js";
 
 describe("truncate", () => {

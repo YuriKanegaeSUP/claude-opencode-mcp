@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { DEFAULT_CONFIG, SecurityConfigSchema } from "../../src/config/config.js";
 import { buildPermissionRules, PROFILE_CAPABILITIES } from "../../src/security/policy.js";
 import type { PermissionAction, PermissionRule } from "../../src/types/index.js";

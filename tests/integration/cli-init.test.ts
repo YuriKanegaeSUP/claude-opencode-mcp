@@ -1,8 +1,8 @@
+import { afterEach, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
 import { runInit } from "../../src/cli/init.js";
 import { loadConfig } from "../../src/config/config.js";
 import { resolveOpenCodeBinary } from "../../src/opencode/binary.js";
@@ -59,7 +59,7 @@ describe("claude-opencode init", () => {
     ]);
 
     const mcp = JSON.parse(await fs.promises.readFile(path.join(project, ".mcp.json"), "utf8"));
-    expect(mcp.mcpServers.opencode.command).toBe("npx");
+    expect(mcp.mcpServers.opencode.command).toBe("bunx");
     expect(mcp.mcpServers.opencode.timeout).toBe(600000);
 
     const sourceAfter = await fs.promises.readFile(path.join(project, "package.json"), "utf8");
