@@ -163,8 +163,8 @@ export async function runInit(options: InitOptions): Promise<number> {
     const entry = {
       mcpServers: {
         opencode: {
-          command: "npx",
-          args: ["-y", "claude-opencode-mcp"],
+          command: "bunx",
+          args: ["claude-opencode-mcp"],
           type: "stdio",
           timeout: 600000,
         },
@@ -236,7 +236,7 @@ export async function runInit(options: InitOptions): Promise<number> {
       "",
       "Next steps:",
       "  1. Add the MCP server to Claude Code (project scope):",
-      "       claude mcp add opencode --scope project -- npx -y claude-opencode-mcp",
+      "       claude mcp add opencode --scope project -- bunx claude-opencode-mcp",
       "     or commit a .mcp.json entry (see README).",
       "  2. Restart Claude Code and confirm the server is connected with /mcp.",
       '  3. Ask Claude: "Use delegate_task with deepseek-researcher to map this project."',
