@@ -137,40 +137,47 @@ export function parseUnifiedDiff(patch: string): ParsedFile[] {
   for (const line of patch.split("\n")) {
     if (line.startsWith("diff --git ")) {
       if (current) files.push(current);
-      const parts = line.slice("diff --git ".length).trim().split(" ");
-      const bPath = parts.length >= 2 ? parts[parts.length - 1] : undefined;
-      const cleaned = bPath?.replace(/^b\//, "") ?? "unknown";
-      current = { file: cleaned, additions: 0, deletions: 0, status: "modified" };
+      current = newParsedFile(line);
       continue;
     }
-    if (!current) continue;
-    if (line.startsWith("new file mode")) {
-      current.status = "added";
-      continue;
-    }
-    if (line.startsWith("deleted file mode")) {
-      current.status = "deleted";
-      continue;
-    }
-    if (line.startsWith("rename from ")) {
-      current.status = "renamed";
-      continue;
-    }
-    if (line.startsWith("rename to ")) {
-      current.file = line.slice("rename to ".length).trim();
-      continue;
-    }
-    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")) continue;
-    if (line.startsWith("+")) {
-      current.additions += 1;
-      continue;
-    }
-    if (line.startsWith("-")) {
-      current.deletions += 1;
-    }
+    if (current) applyDiffLine(current, line);
   }
   if (current) files.push(current);
   return files;
+}
+
+function newParsedFile(header: string): ParsedFile {
+  const parts = header.slice("diff --git ".length).trim().split(" ");
+  const bPath = parts.length >= 2 ? parts[parts.length - 1] : undefined;
+  const cleaned = bPath?.replace(/^b\//, "") ?? "unknown";
+  return { file: cleaned, additions: 0, deletions: 0, status: "modified" };
+}
+
+function applyDiffLine(file: ParsedFile, line: string): void {
+  if (line.startsWith("new file mode")) {
+    file.status = "added";
+    return;
+  }
+  if (line.startsWith("deleted file mode")) {
+    file.status = "deleted";
+    return;
+  }
+  if (line.startsWith("rename from ")) {
+    file.status = "renamed";
+    return;
+  }
+  if (line.startsWith("rename to ")) {
+    file.file = line.slice("rename to ".length).trim();
+    return;
+  }
+  if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")) return;
+  if (line.startsWith("+")) {
+    file.additions += 1;
+    return;
+  }
+  if (line.startsWith("-")) {
+    file.deletions += 1;
+  }
 }
 
 async function newFilePatch(cwd: string, file: string): Promise<string> {
@@ -200,55 +207,10 @@ export async function diffSinceBaseline(
   const maxPatchChars = options.maxPatchChars ?? 60_000;
   const maxNewFiles = options.maxNewFiles ?? 40;
   const notes: string[] = [];
+
   const chunks: string[] = [];
-
-  const ref = baseline.stashRef ?? baseline.head;
-  if (ref) {
-    const result = await runGit(cwd, ["diff", "--no-color", "--no-ext-diff", ref, "--"], {
-      timeoutMs: 20_000,
-    });
-    if (result.failed) {
-      throw new BridgeError(
-        "OPENCODE_ERROR",
-        `git diff failed: ${result.stderr.trim() || "unknown error"}`,
-      );
-    }
-    if (result.stdout.trim()) chunks.push(result.stdout);
-  } else if (baseline.unborn) {
-    const tracked = await runGit(cwd, ["ls-files", "--cached", "--others", "--exclude-standard"], {
-      timeoutMs: 15_000,
-    });
-    if (!tracked.failed) {
-      const files = tracked.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .slice(0, maxNewFiles);
-      for (const file of files) {
-        const patch = await newFilePatch(cwd, file);
-        if (patch.trim()) chunks.push(patch);
-      }
-    }
-    notes.push("Repository has no commits yet; every tracked file is reported as added.");
-  }
-
-  const untrackedNow = await runGit(cwd, ["ls-files", "--others", "--exclude-standard"], {
-    timeoutMs: 10_000,
-  });
-  if (!untrackedNow.failed) {
-    const baselineSet = new Set(baseline.untracked);
-    const newFiles = untrackedNow.stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line && !baselineSet.has(line));
-    if (newFiles.length > maxNewFiles) {
-      notes.push(`Only the first ${maxNewFiles} new untracked files are shown.`);
-    }
-    for (const file of newFiles.slice(0, maxNewFiles)) {
-      const patch = await newFilePatch(cwd, file);
-      if (patch.trim()) chunks.push(patch);
-    }
-  }
+  chunks.push(...(await baselineChunks(cwd, baseline, maxNewFiles, notes)));
+  chunks.push(...(await untrackedChunks(cwd, baseline, maxNewFiles, notes)));
 
   let patch = chunks.join("\n");
   let truncated = false;
@@ -263,6 +225,72 @@ export async function diffSinceBaseline(
     truncated,
     ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
   };
+}
+
+async function newFilePatches(cwd: string, files: string[]): Promise<string[]> {
+  const patches: string[] = [];
+  for (const file of files) {
+    const patch = await newFilePatch(cwd, file);
+    if (patch.trim()) patches.push(patch);
+  }
+  return patches;
+}
+
+/** Diff against the recorded ref, or every tracked file when the repo has no commits. */
+async function baselineChunks(
+  cwd: string,
+  baseline: GitBaseline,
+  maxNewFiles: number,
+  notes: string[],
+): Promise<string[]> {
+  const ref = baseline.stashRef ?? baseline.head;
+  if (ref) {
+    const result = await runGit(cwd, ["diff", "--no-color", "--no-ext-diff", ref, "--"], {
+      timeoutMs: 20_000,
+    });
+    if (result.failed) {
+      throw new BridgeError(
+        "OPENCODE_ERROR",
+        `git diff failed: ${result.stderr.trim() || "unknown error"}`,
+      );
+    }
+    return result.stdout.trim() ? [result.stdout] : [];
+  }
+  if (!baseline.unborn) return [];
+
+  const tracked = await runGit(cwd, ["ls-files", "--cached", "--others", "--exclude-standard"], {
+    timeoutMs: 15_000,
+  });
+  notes.push("Repository has no commits yet; every tracked file is reported as added.");
+  if (tracked.failed) return [];
+  const files = tracked.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, maxNewFiles);
+  return newFilePatches(cwd, files);
+}
+
+async function untrackedChunks(
+  cwd: string,
+  baseline: GitBaseline,
+  maxNewFiles: number,
+  notes: string[],
+): Promise<string[]> {
+  const untrackedNow = await runGit(cwd, ["ls-files", "--others", "--exclude-standard"], {
+    timeoutMs: 10_000,
+  });
+  if (untrackedNow.failed) return [];
+
+  const baselineSet = new Set(baseline.untracked);
+  const newFiles = untrackedNow.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !baselineSet.has(line));
+  if (newFiles.length > maxNewFiles) {
+    notes.push(`Only the first ${maxNewFiles} new untracked files are shown.`);
+  }
+  return newFilePatches(cwd, newFiles.slice(0, maxNewFiles));
 }
 
 export async function currentHead(cwd: string): Promise<string | null> {

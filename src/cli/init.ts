@@ -1,12 +1,17 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { globalConfigPath, loadConfig, projectConfigDir } from "../config/config.js";
+import {
+  globalConfigPath,
+  loadConfig,
+  projectConfigDir,
+  type ResolvedConfig,
+} from "../config/config.js";
 import { BridgeError } from "../errors.js";
 import { loadBuiltinAgentDefinitions, packageRoot } from "../opencode/agents.js";
 import { resolveOpenCodeBinary } from "../opencode/binary.js";
 import { createLogger } from "../util/logger.js";
-import { validateWorkspace } from "../workspace/validator.js";
+import { type ValidatedWorkspace, validateWorkspace } from "../workspace/validator.js";
 
 export interface InitOptions {
   dir?: string;
@@ -63,10 +68,49 @@ function run(
 export async function runInit(options: InitOptions): Promise<number> {
   const cwd = path.resolve(options.dir ?? process.cwd());
   const logger = createLogger({ level: "warn" });
-  let failures = 0;
 
   process.stdout.write(`claude-opencode init\n\n`);
+  if (!(await describeProject(cwd))) return 1;
 
+  const { config } = await loadConfig({ cwd });
+  const validated = await validateWorkspaceOrReport(cwd, config);
+  if (!validated) return 1;
+
+  if (validated.gitRoot) {
+    line("ok", "Git repository detected", validated.gitRoot);
+  } else {
+    line("warn", "No git repository detected", "get_diff will rely on OpenCode session diffs");
+  }
+  line("ok", "Workspace validated", validated.cwd);
+
+  let failures = 0;
+  const binaryPath = await detectOpenCode(config);
+  if (binaryPath) {
+    await reportProvider(binaryPath, cwd);
+  } else {
+    failures += 1;
+  }
+
+  await configureMcp(cwd, options.writeMcp);
+  const created = await writeProjectFiles(cwd, options.force);
+  printSummary(created);
+
+  if (failures > 0) {
+    process.stdout.write("Initialization finished with errors; fix them before delegating.\n");
+    return 1;
+  }
+  logger.debug("init complete", { cwd });
+  return 0;
+}
+
+async function fileExists(target: string): Promise<boolean> {
+  return fs.promises
+    .access(target)
+    .then(() => true)
+    .catch(() => false);
+}
+
+async function describeProject(cwd: string): Promise<boolean> {
   let stat: fs.Stats | null = null;
   try {
     stat = await fs.promises.stat(cwd);
@@ -75,12 +119,9 @@ export async function runInit(options: InitOptions): Promise<number> {
   }
   if (!stat?.isDirectory()) {
     line("fail", "Project directory not found", cwd);
-    return 1;
+    return false;
   }
-  const hasPackageJson = await fs.promises
-    .access(path.join(cwd, "package.json"))
-    .then(() => true)
-    .catch(() => false);
+  const hasPackageJson = await fileExists(path.join(cwd, "package.json"));
   const detectedMarkers = await fs.promises
     .readdir(cwd)
     .then((entries) => entries.filter((entry) => !entry.startsWith(".")).length)
@@ -90,11 +131,15 @@ export async function runInit(options: InitOptions): Promise<number> {
     "Project detected",
     hasPackageJson ? `${cwd} (package.json present)` : `${cwd} (${detectedMarkers} entries)`,
   );
+  return true;
+}
 
-  const { config } = await loadConfig({ cwd });
-  let validated: Awaited<ReturnType<typeof validateWorkspace>>;
+async function validateWorkspaceOrReport(
+  cwd: string,
+  config: ResolvedConfig,
+): Promise<ValidatedWorkspace | null> {
   try {
-    validated = await validateWorkspace({
+    return await validateWorkspace({
       requestedPath: cwd,
       allowedRoots: config.workspace.allowedRoots,
     });
@@ -104,101 +149,98 @@ export async function runInit(options: InitOptions): Promise<number> {
       "Workspace validation failed",
       error instanceof Error ? error.message : String(error),
     );
-    return 1;
+    return null;
   }
+}
 
-  if (validated.gitRoot) {
-    line("ok", "Git repository detected", validated.gitRoot);
-  } else {
-    line("warn", "No git repository detected", "get_diff will rely on OpenCode session diffs");
-  }
-  line("ok", "Workspace validated", validated.cwd);
-
-  let binaryPath: string | null = null;
+async function detectOpenCode(config: ResolvedConfig): Promise<string | null> {
   try {
     const binary = await resolveOpenCodeBinary({
       configured: config.opencode.binary,
       env: process.env,
     });
-    binaryPath = binary.command;
     line("ok", "OpenCode detected", `${binary.version} (${binary.command})`);
+    return binary.command;
   } catch (error) {
-    failures += 1;
     line(
       "fail",
       "OpenCode not found",
       error instanceof BridgeError ? error.message : String(error),
     );
+    return null;
   }
+}
 
-  if (binaryPath) {
-    const models = await run(binaryPath, ["models"], cwd);
-    const providerLines = models.stdout
-      .split("\n")
-      .map((entry) => entry.trim())
-      .filter(Boolean);
-    const deepseekModels = providerLines.filter((entry) => entry.startsWith("deepseek/"));
-    if (deepseekModels.length > 0) {
-      line("ok", "DeepSeek provider detected", deepseekModels.slice(0, 3).join(", "));
-    } else {
-      line(
-        "warn",
-        "DeepSeek provider not detected",
-        "connect it with `opencode auth login` or set defaults.provider/model in the bridge config",
-      );
-    }
+async function reportProvider(binaryPath: string, cwd: string): Promise<void> {
+  const models = await run(binaryPath, ["models"], cwd);
+  const providerLines = models.stdout
+    .split("\n")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const deepseekModels = providerLines.filter((entry) => entry.startsWith("deepseek/"));
+  if (deepseekModels.length > 0) {
+    line("ok", "DeepSeek provider detected", deepseekModels.slice(0, 3).join(", "));
+    return;
   }
+  line(
+    "warn",
+    "DeepSeek provider not detected",
+    "connect it with `opencode auth login` or set defaults.provider/model in the bridge config",
+  );
+}
 
+async function configureMcp(cwd: string, writeMcp: boolean | undefined): Promise<void> {
   const mcpJsonPath = path.join(cwd, ".mcp.json");
-  let mcpConfigured = false;
-  try {
-    const raw = await fs.promises.readFile(mcpJsonPath, "utf8");
-    mcpConfigured = raw.includes("claude-opencode-mcp");
-  } catch {
-    mcpConfigured = false;
-  }
-  if (mcpConfigured) {
+  const configured = await fs.promises
+    .readFile(mcpJsonPath, "utf8")
+    .then((raw) => raw.includes("claude-opencode-mcp"))
+    .catch(() => false);
+  if (configured) {
     line("ok", "MCP configuration detected", mcpJsonPath);
-  } else if (options.writeMcp) {
-    const entry = {
-      mcpServers: {
-        opencode: {
-          command: "bunx",
-          args: ["claude-opencode-mcp"],
-          type: "stdio",
-          timeout: 600000,
-        },
-      },
-    };
-    let existing: Record<string, unknown> = entry;
-    try {
-      const raw = JSON.parse(await fs.promises.readFile(mcpJsonPath, "utf8")) as Record<
-        string,
-        unknown
-      >;
-      const servers = (raw.mcpServers ?? {}) as Record<string, unknown>;
-      existing = { ...raw, mcpServers: { ...servers, ...entry.mcpServers } };
-    } catch {
-      // no existing .mcp.json
-    }
-    await fs.promises.writeFile(mcpJsonPath, `${JSON.stringify(existing, null, 2)}\n`, "utf8");
-    line("ok", "Wrote MCP configuration", mcpJsonPath);
-  } else {
+    return;
+  }
+  if (!writeMcp) {
     line(
       "warn",
       "MCP configuration not found",
       "run `claude-opencode init --write-mcp` to create .mcp.json",
     );
+    return;
   }
+  await writeMcpConfig(mcpJsonPath);
+  line("ok", "Wrote MCP configuration", mcpJsonPath);
+}
 
+async function writeMcpConfig(mcpJsonPath: string): Promise<void> {
+  const entry = {
+    mcpServers: {
+      opencode: {
+        command: "bunx",
+        args: ["claude-opencode-mcp"],
+        type: "stdio",
+        timeout: 600000,
+      },
+    },
+  };
+  let existing: Record<string, unknown> = entry;
+  try {
+    const raw = JSON.parse(await fs.promises.readFile(mcpJsonPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    const servers = (raw.mcpServers ?? {}) as Record<string, unknown>;
+    existing = { ...raw, mcpServers: { ...servers, ...entry.mcpServers } };
+  } catch {
+    // no existing .mcp.json
+  }
+  await fs.promises.writeFile(mcpJsonPath, `${JSON.stringify(existing, null, 2)}\n`, "utf8");
+}
+
+async function writeProjectFiles(cwd: string, force: boolean | undefined): Promise<string[]> {
   const projectDir = projectConfigDir(cwd);
   const created: string[] = [];
   const configFile = path.join(projectDir, "config.json");
-  const configExists = await fs.promises
-    .access(configFile)
-    .then(() => true)
-    .catch(() => false);
-  if (!configExists || options.force) {
+  if (!(await fileExists(configFile)) || force) {
     await fs.promises.mkdir(projectDir, { recursive: true });
     await fs.promises.writeFile(
       configFile,
@@ -210,19 +252,17 @@ export async function runInit(options: InitOptions): Promise<number> {
 
   const agentsDir = path.join(projectDir, "agents");
   await fs.promises.mkdir(agentsDir, { recursive: true });
-  const builtinAgents = await loadBuiltinAgentDefinitions();
-  for (const definition of builtinAgents) {
+  for (const definition of await loadBuiltinAgentDefinitions()) {
     const target = path.join(agentsDir, `${definition.name}.md`);
-    const exists = await fs.promises
-      .access(target)
-      .then(() => true)
-      .catch(() => false);
-    if (exists && !options.force) continue;
+    if ((await fileExists(target)) && !force) continue;
     const source = path.join(packageRoot(), "agents", `${definition.name}.md`);
     await fs.promises.copyFile(source, target);
     created.push(path.relative(cwd, target));
   }
+  return created;
+}
 
+function printSummary(created: string[]): void {
   process.stdout.write("\n");
   if (created.length > 0) {
     process.stdout.write("Created:\n");
@@ -245,11 +285,4 @@ export async function runInit(options: InitOptions): Promise<number> {
       "",
     ].join("\n"),
   );
-
-  if (failures > 0) {
-    process.stdout.write("Initialization finished with errors; fix them before delegating.\n");
-    return 1;
-  }
-  logger.debug("init complete", { cwd });
-  return 0;
 }

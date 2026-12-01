@@ -73,64 +73,16 @@ export async function resolveWorkspace(
   input: ResolveWorkspaceInput = {},
 ): Promise<WorkspaceResolution> {
   const env = input.env ?? process.env;
-  let baseConfig: ResolvedConfig;
-  if (input.globalConfig) {
-    baseConfig = input.globalConfig;
-  } else {
-    baseConfig = (await loadConfig({ env })).config;
-  }
-
+  const baseConfig = input.globalConfig ?? (await loadConfig({ env })).config;
   const candidates = candidateWorkspacePaths({ ...input, env });
   const failures: string[] = [];
 
   for (const candidate of candidates) {
-    let validated: ValidatedWorkspace;
-    try {
-      validated = await validateWorkspace({
-        requestedPath: candidate.path,
-        allowedRoots: baseConfig.workspace.allowedRoots,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (candidate.required) throw error;
-      failures.push(`${candidate.origin} (${candidate.path}): ${message}`);
-      continue;
-    }
-
-    let loaded: LoadedConfig;
-    try {
-      loaded = input.loadProjectConfig
-        ? await input.loadProjectConfig(validated.cwd)
-        : await loadConfig({ cwd: validated.cwd, env });
-    } catch (error) {
-      if (error instanceof BridgeError && error.code === "CONFIG_INVALID") throw error;
-      loaded = { config: baseConfig, sources: [] };
-    }
-
-    let finalValidated = validated;
-    const rootsChanged =
-      loaded.config.workspace.allowedRoots.join("\u0000") !==
-      baseConfig.workspace.allowedRoots.join("\u0000");
-    if (rootsChanged) {
-      finalValidated = await validateWorkspace({
-        requestedPath: validated.cwd,
-        allowedRoots: loaded.config.workspace.allowedRoots,
-      });
-    }
-
-    const workspace: AgentWorkspace = {
-      cwd: validated.cwd,
-      requestedPath: validated.requestedPath,
-      readOnly: false,
-      ...(finalValidated.gitRoot ? { gitRoot: finalValidated.gitRoot } : {}),
-    };
-
-    return {
-      workspace,
-      config: loaded.config,
-      configSources: loaded.sources,
-      warnings: [...finalValidated.warnings],
-    };
+    const validated = await validateCandidate(candidate, baseConfig, failures);
+    if (!validated) continue;
+    const loaded = await loadCandidateConfig(input, validated, baseConfig, env);
+    const finalValidated = await applyRootChanges(validated, loaded, baseConfig);
+    return buildResolution(validated, finalValidated, loaded);
   }
 
   throw new BridgeError(
@@ -138,6 +90,76 @@ export async function resolveWorkspace(
     "Unable to determine project workspace. Provide cwd explicitly.",
     { details: { candidates: candidates.map((c) => `${c.origin}:${c.path}`), failures } },
   );
+}
+
+/** Validate one candidate, recording (not throwing) failures for optional ones. */
+async function validateCandidate(
+  candidate: WorkspaceCandidate,
+  baseConfig: ResolvedConfig,
+  failures: string[],
+): Promise<ValidatedWorkspace | null> {
+  try {
+    return await validateWorkspace({
+      requestedPath: candidate.path,
+      allowedRoots: baseConfig.workspace.allowedRoots,
+    });
+  } catch (error) {
+    if (candidate.required) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    failures.push(`${candidate.origin} (${candidate.path}): ${message}`);
+    return null;
+  }
+}
+
+async function loadCandidateConfig(
+  input: ResolveWorkspaceInput,
+  validated: ValidatedWorkspace,
+  baseConfig: ResolvedConfig,
+  env: NodeJS.ProcessEnv,
+): Promise<LoadedConfig> {
+  try {
+    return input.loadProjectConfig
+      ? await input.loadProjectConfig(validated.cwd)
+      : await loadConfig({ cwd: validated.cwd, env });
+  } catch (error) {
+    if (error instanceof BridgeError && error.code === "CONFIG_INVALID") throw error;
+    return { config: baseConfig, sources: [] };
+  }
+}
+
+/** A project config that widens `workspace.allowedRoots` forces a second validation pass. */
+async function applyRootChanges(
+  validated: ValidatedWorkspace,
+  loaded: LoadedConfig,
+  baseConfig: ResolvedConfig,
+): Promise<ValidatedWorkspace> {
+  const rootsChanged =
+    loaded.config.workspace.allowedRoots.join("\u0000") !==
+    baseConfig.workspace.allowedRoots.join("\u0000");
+  if (!rootsChanged) return validated;
+  return validateWorkspace({
+    requestedPath: validated.cwd,
+    allowedRoots: loaded.config.workspace.allowedRoots,
+  });
+}
+
+function buildResolution(
+  validated: ValidatedWorkspace,
+  finalValidated: ValidatedWorkspace,
+  loaded: LoadedConfig,
+): WorkspaceResolution {
+  const workspace: AgentWorkspace = {
+    cwd: validated.cwd,
+    requestedPath: validated.requestedPath,
+    readOnly: false,
+    ...(finalValidated.gitRoot ? { gitRoot: finalValidated.gitRoot } : {}),
+  };
+  return {
+    workspace,
+    config: loaded.config,
+    configSources: loaded.sources,
+    warnings: [...finalValidated.warnings],
+  };
 }
 
 export function resolveWorkspaceHints(cwd: string, hints: string[] | undefined): string[] {
