@@ -38,6 +38,53 @@ export interface ExecuteRunInput {
   requestId: string;
 }
 
+/**
+ * V2 selects the agent and model per session, not per prompt. Re-apply them
+ * before every run so permission overrides and config changes from
+ * send_message take effect on the existing session.
+ */
+async function applySessionAgentModel(prepared: PreparedRun, session: AgentSession): Promise<void> {
+  const api = prepared.client.api;
+  const agentName = session.promptAgent ?? session.agent;
+  try {
+    await api.session.switchAgent({ sessionID: session.id, agent: agentName });
+    if (prepared.model) {
+      await api.session.switchModel({
+        sessionID: session.id,
+        model: apiModelRef(prepared.model),
+      });
+    }
+  } catch (error) {
+    const record = error as { _tag?: string; name?: string } | null;
+    const name = record?._tag ?? record?.name ?? "";
+    if (name === "AgentNotFoundError") {
+      throw new BridgeError("AGENT_NOT_FOUND", `OpenCode does not know agent: ${agentName}`, {
+        cause: error,
+      });
+    }
+    if (name === "SessionNotFoundError") {
+      throw new BridgeError(
+        "OPENCODE_SESSION_NOT_FOUND",
+        `OpenCode no longer knows session ${session.id}.`,
+        { cause: error },
+      );
+    }
+    throw new BridgeError(
+      "OPENCODE_ERROR",
+      `Could not apply the session agent/model: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      { cause: error },
+    );
+  }
+}
+
+function runStatus(status: string): AgentSession["status"] {
+  if (status === "completed") return "completed";
+  if (status === "timeout") return "timeout";
+  return "failed";
+}
+
 export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promise<DelegateResult> {
   const { prepared, session } = input;
   const progress = createProgressReporter(input.extra, ctx.logger, input.requestId);
@@ -52,42 +99,7 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
   ctx.manager.beginRun(prepared.serverKey, session.id);
 
   try {
-    // V2 selects the agent and model per session, not per prompt. Re-apply
-    // them before every run so permission overrides and config changes from
-    // send_message take effect on the existing session.
-    const api = prepared.client.api;
-    const agentName = session.promptAgent ?? session.agent;
-    try {
-      await api.session.switchAgent({ sessionID: session.id, agent: agentName });
-      if (prepared.model) {
-        await api.session.switchModel({
-          sessionID: session.id,
-          model: apiModelRef(prepared.model),
-        });
-      }
-    } catch (error) {
-      const record = error as { _tag?: string; name?: string; message?: string } | null;
-      const tag = record?._tag ?? record?.name ?? "";
-      if (tag === "AgentNotFoundError") {
-        throw new BridgeError("AGENT_NOT_FOUND", `OpenCode does not know agent: ${agentName}`, {
-          cause: error,
-        });
-      }
-      if (tag === "SessionNotFoundError") {
-        throw new BridgeError(
-          "OPENCODE_SESSION_NOT_FOUND",
-          `OpenCode no longer knows session ${session.id}.`,
-          { cause: error },
-        );
-      }
-      throw new BridgeError(
-        "OPENCODE_ERROR",
-        `Could not apply the session agent/model: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        { cause: error },
-      );
-    }
+    await applySessionAgentModel(prepared, session);
 
     const result = await runPrompt({
       client: prepared.client,
@@ -102,15 +114,8 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
     const truncatedSummary = truncate(result.summary, prepared.config.limits.summaryChars);
     const filesChanged = await countChangedFiles(session);
 
-    const status: AgentSession["status"] =
-      result.status === "completed"
-        ? "completed"
-        : result.status === "timeout"
-          ? "timeout"
-          : "failed";
-
     ctx.registry.update(session.id, {
-      status,
+      status: runStatus(result.status),
       ...(truncatedSummary.text ? { lastSummary: truncatedSummary.text } : {}),
       ...(result.error
         ? { lastError: { code: result.error.code, message: result.error.message } }

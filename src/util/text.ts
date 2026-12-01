@@ -57,73 +57,87 @@ export function extractFindings(text: string, maxFindings = 50): Finding[] {
   );
   if (!target && !FINDINGS_HEADING.test(text)) return [];
 
-  const body = target ? target.body : "";
   const findings: Finding[] = [];
-  for (const rawLine of body.split("\n")) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const bullet = line.match(/^[-*+]\s+(.*)$/) ?? line.match(/^\d+[.)]\s+(.*)$/);
-    if (!bullet) continue;
-    const item = (bullet[1] ?? "").trim();
-    if (!item) continue;
-
-    let severity: string | undefined;
-    let rest = item;
-    const explicitSeverity = rest.match(/^\[(severity:\s*)?([a-z]+)\]\s*/i);
-    if (explicitSeverity) {
-      severity = explicitSeverity[2]?.toLowerCase();
-      rest = rest.slice(explicitSeverity[0].length);
-    } else {
-      const prefix = rest.match(/^(critical|high|medium|low|info|warning|error)\s*[:—-]\s*/i);
-      if (prefix) {
-        severity = prefix[1]?.toLowerCase();
-        rest = rest.slice(prefix[0].length);
-      }
-    }
-
-    let file: string | undefined;
-    let lineNumber: number | undefined;
-    const locationMatches = [...rest.matchAll(/\(([^()]+)\)/g)];
-    const locationMatch = locationMatches[locationMatches.length - 1];
-    if (locationMatch && locationMatch.index !== undefined) {
-      const inner = locationMatch[1] ?? "";
-      const withLine = inner.match(/^([\w@./\\-]+?):(\d+)(?::\d+)?$/);
-      if (withLine) {
-        file = withLine[1]?.trim();
-        lineNumber = Number.parseInt(withLine[2] ?? "", 10);
-      } else if (/^[\w@./\\-]+\.[A-Za-z0-9]+(?::\d+)?$/.test(inner.trim())) {
-        const bare = inner.trim().match(/^([\w@./\\-]+?)(?::(\d+))?$/);
-        file = bare?.[1]?.trim();
-        lineNumber = bare?.[2] ? Number.parseInt(bare[2], 10) : undefined;
-      }
-      if (file) {
-        rest =
-          `${rest.slice(0, locationMatch.index)}${rest.slice(locationMatch.index + locationMatch[0].length)}`.trim();
-      }
-    }
-
-    const separator = rest.match(/^(.+?)\s+[—–-]\s+(.+)$/);
-    let title = rest;
-    let detail: string | undefined;
-    if (separator) {
-      title = separator[1]?.trim() ?? rest;
-      detail = separator[2]?.trim();
-    }
-
-    // Only bullets that carry a severity or a location are real findings;
-    // prose bullets such as "All good elsewhere" are left to the summary.
-    if (!severity && !file) continue;
-    if (!title) continue;
-    findings.push({
-      ...(severity ? { severity } : {}),
-      title: title.slice(0, 500),
-      ...(detail ? { detail: detail.slice(0, 2000) } : {}),
-      ...(file ? { file } : {}),
-      ...(lineNumber !== undefined && !Number.isNaN(lineNumber) ? { line: lineNumber } : {}),
-    });
+  for (const rawLine of (target ? target.body : "").split("\n")) {
+    const finding = parseFindingLine(rawLine);
+    if (!finding) continue;
+    findings.push(finding);
     if (findings.length >= maxFindings) break;
   }
   return findings;
+}
+
+function parseSeverity(item: string): { severity?: string; rest: string } {
+  const explicit = item.match(/^\[(severity:\s*)?([a-z]+)\]\s*/i);
+  if (explicit) {
+    return { severity: explicit[2]?.toLowerCase(), rest: item.slice(explicit[0].length) };
+  }
+  const prefix = item.match(/^(critical|high|medium|low|info|warning|error)\s*[:—-]\s*/i);
+  if (prefix) {
+    return { severity: prefix[1]?.toLowerCase(), rest: item.slice(prefix[0].length) };
+  }
+  return { rest: item };
+}
+
+function stripLocation(input: string): {
+  file?: string;
+  lineNumber?: number;
+  rest: string;
+} {
+  const matches = [...input.matchAll(/\(([^()]+)\)/g)];
+  const match = matches[matches.length - 1];
+  if (!match || match.index === undefined) return { rest: input };
+
+  const inner = match[1] ?? "";
+  let file: string | undefined;
+  let lineNumber: number | undefined;
+  const withLine = inner.match(/^([\w@./\\-]+?):(\d+)(?::\d+)?$/);
+  if (withLine) {
+    file = withLine[1]?.trim();
+    lineNumber = Number.parseInt(withLine[2] ?? "", 10);
+  } else if (/^[\w@./\\-]+\.[A-Za-z0-9]+(?::\d+)?$/.test(inner.trim())) {
+    const bare = inner.trim().match(/^([\w@./\\-]+?)(?::(\d+))?$/);
+    file = bare?.[1]?.trim();
+    lineNumber = bare?.[2] ? Number.parseInt(bare[2], 10) : undefined;
+  }
+  if (!file) return { rest: input };
+
+  const rest = `${input.slice(0, match.index)}${input.slice(match.index + match[0].length)}`.trim();
+  return { file, lineNumber, rest };
+}
+
+function splitTitleDetail(rest: string): { title: string; detail?: string } {
+  const separator = rest.match(/^(.+?)\s+[—–-]\s+(.+)$/);
+  if (!separator) return { title: rest };
+  return { title: separator[1]?.trim() ?? rest, detail: separator[2]?.trim() };
+}
+
+function parseFindingLine(rawLine: string): Finding | null {
+  const line = rawLine.trim();
+  if (!line) return null;
+  const bullet = line.match(/^[-*+]\s+(.*)$/) ?? line.match(/^\d+[.)]\s+(.*)$/);
+  if (!bullet) return null;
+  const item = (bullet[1] ?? "").trim();
+  if (!item) return null;
+
+  const { severity, rest: afterSeverity } = parseSeverity(item);
+  const location = stripLocation(afterSeverity);
+  const { title, detail } = splitTitleDetail(location.rest);
+
+  // Only bullets that carry a severity or a location are real findings;
+  // prose bullets such as "All good elsewhere" are left to the summary.
+  if (!severity && !location.file) return null;
+  if (!title) return null;
+
+  return {
+    ...(severity ? { severity } : {}),
+    title: title.slice(0, 500),
+    ...(detail ? { detail: detail.slice(0, 2000) } : {}),
+    ...(location.file ? { file: location.file } : {}),
+    ...(location.lineNumber !== undefined && !Number.isNaN(location.lineNumber)
+      ? { line: location.lineNumber }
+      : {}),
+  };
 }
 
 export function summarizeText(text: string, maxChars: number): string {

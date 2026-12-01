@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import type { ResolvedConfig } from "../config/config.js";
+import type { AgentOverride, ResolvedConfig } from "../config/config.js";
 import { BridgeError } from "../errors.js";
 import {
   type AgentProfile,
@@ -206,20 +206,7 @@ export function buildAgentDefinitions(input: BuildDefinitionsInput): AgentDefini
   for (const definition of builtin) byName.set(definition.name, { ...definition });
 
   for (const definition of project) {
-    const existing = byName.get(definition.name);
-    if (existing) {
-      byName.set(definition.name, {
-        ...existing,
-        description: definition.description,
-        prompt: definition.prompt,
-        mode: definition.mode,
-        model: definition.model ?? existing.model,
-        ...(definition.temperature !== undefined ? { temperature: definition.temperature } : {}),
-        source: "project",
-      });
-    } else {
-      byName.set(definition.name, { ...definition });
-    }
+    byName.set(definition.name, mergeProjectDefinition(byName.get(definition.name), definition));
   }
 
   for (const [name, override] of Object.entries(config.agents)) {
@@ -227,26 +214,49 @@ export function buildAgentDefinitions(input: BuildDefinitionsInput): AgentDefini
       byName.delete(name);
       continue;
     }
-    const existing = byName.get(name);
-    const base: AgentDefinition = existing ?? {
-      name,
-      description: override.description ?? `Delegated agent ${name}`,
-      mode: "all",
-      prompt: override.prompt ?? "You are a delegated software engineering agent.",
-      model: null,
-      source: "project",
-    };
-    byName.set(name, {
-      ...base,
-      ...(override.description !== undefined ? { description: override.description } : {}),
-      ...(override.prompt !== undefined ? { prompt: override.prompt } : {}),
-      ...(override.model !== undefined ? { model: override.model } : {}),
-      ...(override.temperature !== undefined ? { temperature: override.temperature } : {}),
-      ...(override.profile !== undefined ? { profile: override.profile } : {}),
-    });
+    byName.set(name, applyAgentOverride(name, byName.get(name), override));
   }
 
   return [...byName.values()];
+}
+
+function mergeProjectDefinition(
+  existing: AgentDefinition | undefined,
+  definition: AgentDefinition,
+): AgentDefinition {
+  if (!existing) return { ...definition };
+  return {
+    ...existing,
+    description: definition.description,
+    prompt: definition.prompt,
+    mode: definition.mode,
+    model: definition.model ?? existing.model,
+    ...(definition.temperature !== undefined ? { temperature: definition.temperature } : {}),
+    source: "project",
+  };
+}
+
+function applyAgentOverride(
+  name: string,
+  existing: AgentDefinition | undefined,
+  override: AgentOverride,
+): AgentDefinition {
+  const base: AgentDefinition = existing ?? {
+    name,
+    description: override.description ?? `Delegated agent ${name}`,
+    mode: "all",
+    prompt: override.prompt ?? "You are a delegated software engineering agent.",
+    model: null,
+    source: "project",
+  };
+  return {
+    ...base,
+    ...(override.description !== undefined ? { description: override.description } : {}),
+    ...(override.prompt !== undefined ? { prompt: override.prompt } : {}),
+    ...(override.model !== undefined ? { model: override.model } : {}),
+    ...(override.temperature !== undefined ? { temperature: override.temperature } : {}),
+    ...(override.profile !== undefined ? { profile: override.profile } : {}),
+  };
 }
 
 export function agentProfile(definition: AgentDefinition): AgentProfile {

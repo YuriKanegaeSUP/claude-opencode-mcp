@@ -274,7 +274,6 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
   let pollTimer: NodeJS.Timeout | null = null;
   let timeoutTimer: NodeJS.Timeout | null = null;
   let sawActivity = false;
-  let idleSince: number | null = null;
   let resolveOutcome: ((outcome: RunOutcome) => void) | null = null;
 
   const abortSession = async (): Promise<void> => {
@@ -327,20 +326,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
   // older assistant messages even if the list window covers previous runs.
   // Use the server's own timestamp as the boundary (not the client clock):
   // an external server may run on another machine with clock skew.
-  let baselineIds: Set<string> = new Set();
-  let baselineCreatedAt = 0;
-  try {
-    const before = await input.client.api.message.list({
-      sessionID: input.sessionId,
-      limit: 50,
-      order: "desc",
-    });
-    baselineIds = new Set(before.data.map((message) => message.id));
-    const newest = before.data[0];
-    baselineCreatedAt = newest ? createdOf(newest) : 0;
-  } catch {
-    baselineIds = new Set();
-  }
+  const baseline = await baselineSnapshot(input.client, input.sessionId);
 
   try {
     await input.client.api.session.prompt({
@@ -358,6 +344,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
 
   const outcome = await new Promise<RunOutcome>((resolve) => {
     resolveOutcome = resolve;
+    const stall: StallState = { idleSince: null };
 
     timeoutTimer = setTimeout(() => {
       void abortSession();
@@ -369,64 +356,23 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
       if (settled) return;
       const elapsed = Date.now() - startedAt;
 
-      let busy = false;
-      try {
-        const statuses = await input.client.api.session.active();
-        busy = statuses[input.sessionId]?.type === "running";
-        if (busy) sawActivity = true;
-      } catch {
-        // keep polling; a transient failure should not kill the run
-      }
-
-      let message = "working…";
-      try {
-        const activity = await latestActivity(input.client, input.sessionId);
-        if (activity) {
-          sawActivity = true;
-          message = activity;
-        }
-      } catch {
-        // ignore
-      }
-      await emit({ progress: Math.min(90, 5 + Math.floor(elapsed / 1000)), message });
+      const busy = await pollBusy(input.client, input.sessionId);
+      if (busy) sawActivity = true;
+      if (await reportActivity(input.client, input.sessionId, emit, elapsed)) sawActivity = true;
       if (settled) return;
 
-      let messages: SessionMessageInfo[] = [];
-      try {
-        const result = await input.client.api.message.list({
-          sessionID: input.sessionId,
-          limit: 50,
-          order: "desc",
-        });
-        messages = result.data;
-      } catch {
-        return;
-      }
+      const messages = await listRecentMessages(input.client, input.sessionId);
+      if (!messages) return;
 
-      const fresh = messagesAfter(messages, baselineIds, baselineCreatedAt);
-      if (fresh.length > 0) sawActivity = true;
-      const newest = newestAssistant(fresh);
-
-      if (newest && isTerminalAssistant(newest)) {
-        settle({ kind: "done", message: newest });
-        return;
-      }
-
-      // A session that stays idle between tool calls has stalled: OpenCode was
-      // interrupted or crashed without producing a final message.
-      if (newest?.finish === "tool-calls" && !busy) {
-        idleSince ??= Date.now();
-        if (Date.now() - idleSince > IDLE_STALL_MS) {
-          settle({ kind: "stalled" });
-          return;
-        }
-      } else {
-        idleSince = null;
-      }
-
-      if (!sawActivity && fresh.length === 0 && elapsed > ACCEPTANCE_GRACE_MS) {
-        settle({ kind: "not-accepted" });
-      }
+      const evaluation = evaluatePoll(messages, {
+        baseline,
+        busy,
+        stall,
+        sawActivity,
+        elapsed,
+      });
+      sawActivity = evaluation.sawActivity;
+      if (evaluation.outcome) settle(evaluation.outcome);
     };
 
     pollTimer = setInterval(() => void tick(), POLL_INTERVAL_MS);
@@ -441,42 +387,8 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     throw new BridgeError("AGENT_ABORTED", "Delegated run was cancelled by the caller.");
   }
 
-  if (outcome.kind === "timeout") {
-    await emit({ progress: 95, message: "timed out; aborting session" });
-    return {
-      status: "timeout",
-      summary: "",
-      findings: [],
-      error: {
-        code: "AGENT_TIMEOUT",
-        message: `Delegated run exceeded ${input.timeoutMs}ms and was aborted.`,
-        details: { timeout_ms: input.timeoutMs },
-      },
-      durationMs,
-      truncated: false,
-    };
-  }
-
-  if (outcome.kind === "not-accepted") {
-    return failedResult(
-      {
-        code: "AGENT_EXECUTION_FAILED",
-        message: `OpenCode did not start the delegated run within ${ACCEPTANCE_GRACE_MS}ms.`,
-        details: { session_id: input.sessionId },
-      },
-      durationMs,
-    );
-  }
-
-  if (outcome.kind === "stalled") {
-    return failedResult(
-      {
-        code: "AGENT_EXECUTION_FAILED",
-        message: `The delegated run stalled for ${IDLE_STALL_MS}ms between steps and was abandoned.`,
-        details: { session_id: input.sessionId },
-      },
-      durationMs,
-    );
+  if (outcome.kind !== "done") {
+    return incompleteRunResult(outcome, input, durationMs, emit);
   }
 
   const message = outcome.message;
@@ -514,6 +426,166 @@ type RunOutcome =
   | { kind: "aborted" }
   | { kind: "not-accepted" }
   | { kind: "stalled" };
+
+interface StallState {
+  idleSince: number | null;
+}
+
+interface PollContext {
+  baseline: PromptBaseline;
+  busy: boolean;
+  stall: StallState;
+  sawActivity: boolean;
+  elapsed: number;
+}
+
+interface PollEvaluation {
+  outcome: RunOutcome | null;
+  sawActivity: boolean;
+}
+
+function evaluatePoll(messages: SessionMessageInfo[], ctx: PollContext): PollEvaluation {
+  const fresh = messagesAfter(messages, ctx.baseline.ids, ctx.baseline.createdAt);
+  const sawActivity = ctx.sawActivity || fresh.length > 0;
+  const newest = newestAssistant(fresh);
+
+  if (newest && isTerminalAssistant(newest)) {
+    return { outcome: { kind: "done", message: newest }, sawActivity };
+  }
+  if (detectStall(newest, ctx.busy, ctx.stall)) {
+    return { outcome: { kind: "stalled" }, sawActivity };
+  }
+  // A session that never produces any activity never got the prompt.
+  if (!sawActivity && ctx.elapsed > ACCEPTANCE_GRACE_MS) {
+    return { outcome: { kind: "not-accepted" }, sawActivity };
+  }
+  return { outcome: null, sawActivity };
+}
+
+async function incompleteRunResult(
+  outcome: { kind: "timeout" | "not-accepted" | "stalled" },
+  input: RunPromptInput,
+  durationMs: number,
+  emit: (progress: RunProgress) => Promise<void>,
+): Promise<RunResult> {
+  if (outcome.kind === "timeout") {
+    await emit({ progress: 95, message: "timed out; aborting session" });
+    return {
+      status: "timeout",
+      summary: "",
+      findings: [],
+      error: {
+        code: "AGENT_TIMEOUT",
+        message: `Delegated run exceeded ${input.timeoutMs}ms and was aborted.`,
+        details: { timeout_ms: input.timeoutMs },
+      },
+      durationMs,
+      truncated: false,
+    };
+  }
+  const message =
+    outcome.kind === "not-accepted"
+      ? `OpenCode did not start the delegated run within ${ACCEPTANCE_GRACE_MS}ms.`
+      : `The delegated run stalled for ${IDLE_STALL_MS}ms between steps and was abandoned.`;
+  return failedResult(
+    {
+      code: "AGENT_EXECUTION_FAILED",
+      message,
+      details: { session_id: input.sessionId },
+    },
+    durationMs,
+  );
+}
+
+interface PromptBaseline {
+  ids: Set<string>;
+  createdAt: number;
+}
+
+async function baselineSnapshot(
+  client: WorkspaceClient,
+  sessionId: string,
+): Promise<PromptBaseline> {
+  try {
+    const before = await client.api.message.list({
+      sessionID: sessionId,
+      limit: 50,
+      order: "desc",
+    });
+    const newest = before.data[0];
+    return {
+      ids: new Set(before.data.map((message) => message.id)),
+      createdAt: newest ? createdOf(newest) : 0,
+    };
+  } catch {
+    return { ids: new Set(), createdAt: 0 };
+  }
+}
+
+async function pollBusy(client: WorkspaceClient, sessionId: string): Promise<boolean> {
+  try {
+    const statuses = await client.api.session.active();
+    return statuses[sessionId]?.type === "running";
+  } catch {
+    // keep polling; a transient failure should not kill the run
+    return false;
+  }
+}
+
+/** Send the progress tick, returning true when the session showed activity. */
+async function reportActivity(
+  client: WorkspaceClient,
+  sessionId: string,
+  emit: (progress: RunProgress) => Promise<void>,
+  elapsed: number,
+): Promise<boolean> {
+  let message = "working…";
+  let active = false;
+  try {
+    const activity = await latestActivity(client, sessionId);
+    if (activity) {
+      active = true;
+      message = activity;
+    }
+  } catch {
+    // ignore
+  }
+  await emit({ progress: Math.min(90, 5 + Math.floor(elapsed / 1000)), message });
+  return active;
+}
+
+async function listRecentMessages(
+  client: WorkspaceClient,
+  sessionId: string,
+): Promise<SessionMessageInfo[] | null> {
+  try {
+    const result = await client.api.message.list({
+      sessionID: sessionId,
+      limit: 50,
+      order: "desc",
+    });
+    return result.data;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A session that stays idle between tool calls has stalled: OpenCode was
+ * interrupted or crashed without producing a final message.
+ */
+function detectStall(
+  newest: SessionMessageAssistant | null,
+  busy: boolean,
+  stall: StallState,
+): boolean {
+  if (newest?.finish !== "tool-calls" || busy) {
+    stall.idleSince = null;
+    return false;
+  }
+  stall.idleSince ??= Date.now();
+  return Date.now() - stall.idleSince > IDLE_STALL_MS;
+}
 
 function failedResult(mapped: RunErrorInfo, durationMs: number): RunResult {
   return {
