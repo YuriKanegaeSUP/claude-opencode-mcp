@@ -1,10 +1,10 @@
-import type { Permission } from "@opencode-ai/sdk";
+import type { PermissionRequest } from "@opencode/client";
 import type { Logger } from "../util/logger.js";
 import { type AuthCredentials, basicAuthHeader } from "./client.js";
 
 interface PermissionEvent {
   type: string;
-  properties?: Permission;
+  data?: PermissionRequest;
 }
 
 /**
@@ -74,7 +74,7 @@ export class PermissionWatcher {
   private async consume(signal: AbortSignal): Promise<void> {
     const headers: Record<string, string> = { accept: "text/event-stream" };
     if (this.auth) headers.Authorization = basicAuthHeader(this.auth);
-    const response = await fetch(`${this.baseUrl}/event`, { headers, signal });
+    const response = await fetch(`${this.baseUrl}/api/event`, { headers, signal });
     if (!response.ok || !response.body) {
       throw new Error(`event stream responded with ${response.status}`);
     }
@@ -106,26 +106,26 @@ export class PermissionWatcher {
     } catch {
       return;
     }
-    if (event.type !== "permission.updated") return;
-    const permission = event.properties;
+    if (event.type !== "permission.asked") return;
+    const permission = event.data;
     if (!permission?.id || !permission.sessionID) return;
     if (!this.active.has(permission.sessionID)) return;
     void this.reject(permission);
   }
 
-  private async reject(permission: Permission): Promise<void> {
+  private async reject(permission: PermissionRequest): Promise<void> {
     this.logger.warn("auto-rejecting OpenCode permission request (headless bridge)", {
       sessionID: permission.sessionID,
       permissionID: permission.id,
-      type: permission.type,
-      title: permission.title,
+      action: permission.action,
+      resources: permission.resources,
     });
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (this.auth) headers.Authorization = basicAuthHeader(this.auth);
     try {
       await fetch(
-        `${this.baseUrl}/session/${encodeURIComponent(permission.sessionID)}/permissions/${encodeURIComponent(permission.id)}`,
-        { method: "POST", headers, body: JSON.stringify({ response: "reject" }) },
+        `${this.baseUrl}/api/session/${encodeURIComponent(permission.sessionID)}/permission/${encodeURIComponent(permission.id)}/reply`,
+        { method: "POST", headers, body: JSON.stringify({ decision: "reject" }) },
       );
     } catch (error) {
       this.logger.warn("failed to reject permission request", {

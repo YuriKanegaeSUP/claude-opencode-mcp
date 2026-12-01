@@ -17,7 +17,11 @@ export interface ResolveBinaryOptions {
 }
 
 function executableNames(): string[] {
-  return process.platform === "win32" ? ["opencode.cmd", "opencode.exe", "opencode"] : ["opencode"];
+  // @opencode/cli (npm) installs both `opencode` and `opencode2`; the curl
+  // installer only ships `opencode`.
+  return process.platform === "win32"
+    ? ["opencode.cmd", "opencode.exe", "opencode", "opencode2.cmd", "opencode2.exe", "opencode2"]
+    : ["opencode", "opencode2"];
 }
 
 function candidatePaths(configured: string | null | undefined, env: NodeJS.ProcessEnv) {
@@ -122,10 +126,10 @@ export async function resolveOpenCodeBinary(
   throw new BridgeError(
     "OPENCODE_NOT_AVAILABLE",
     [
-      "OpenCode executable was not found.",
-      "Install it with `npm install -g opencode-ai` (or `brew install sst/tap/opencode`),",
-      "or point the bridge at it with the OPENCODE_BIN environment variable",
-      "or the opencode.binary configuration option.",
+      "OpenCode 2 executable was not found.",
+      "Install it with the OpenCode 2 installer (https://opencode.ai) or",
+      "`npm install -g @opencode/cli`, or point the bridge at it with the",
+      "OPENCODE_BIN environment variable or the opencode.binary configuration option.",
     ].join(" "),
     { details: { candidates: failures }, retryable: false },
   );
