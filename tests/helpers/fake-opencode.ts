@@ -25,6 +25,8 @@ export interface FakePromptResponse {
   finish?: string;
   /** Emit a completed tool-call step before the final message (real OpenCode behavior). */
   toolStep?: boolean;
+  /** Completed tool calls for that step (default: one `read`). Implies `toolStep`. */
+  toolCalls?: Array<{ name: string; input: Record<string, unknown> }>;
   onBeforeRespond?: () => Promise<void> | void;
 }
 
@@ -227,19 +229,18 @@ export class FakeOpenCode {
       text: `FAKE DONE: ${text.slice(0, 80)}`,
     };
 
-    if (response.toolStep && !session.aborted) {
+    if ((response.toolStep || response.toolCalls?.length) && !session.aborted) {
+      const calls = response.toolCalls ?? [{ name: "read", input: { filePath: "README.md" } }];
       session.messages.push(
         this.assistantMessage(
           session,
-          [
-            {
-              type: "tool",
-              id: `tool_${randomUUID().slice(0, 8)}`,
-              name: "read",
-              state: { status: "completed", input: { filePath: "README.md" }, content: [] },
-              time: { created: Date.now(), completed: Date.now() },
-            },
-          ],
+          calls.map((call) => ({
+            type: "tool",
+            id: `tool_${randomUUID().slice(0, 8)}`,
+            name: call.name,
+            state: { status: "completed", input: call.input, content: [] },
+            time: { created: Date.now(), completed: Date.now() },
+          })),
           "tool-calls",
         ),
       );

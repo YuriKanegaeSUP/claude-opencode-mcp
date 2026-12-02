@@ -4,7 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { DEFAULT_CONFIG } from "../../src/config/config.js";
 import type { BridgeError, BridgeErrorCode } from "../../src/errors.js";
-import { type AppContext, executeRun, loadWorkspaceConfig } from "../../src/mcp/execute.js";
+import {
+  type AppContext,
+  countChangedFiles,
+  executeRun,
+  loadWorkspaceConfig,
+} from "../../src/mcp/execute.js";
 import type { ToolExtra } from "../../src/mcp/tool-utils.js";
 import { createSessionRecord, SessionRegistry } from "../../src/opencode/sessions.js";
 import type { PreparedRun } from "../../src/opencode/setup.js";
@@ -185,4 +190,56 @@ describe("executeRun agent/model application", () => {
     expect(result.status).toBe("failed");
     expect(ctx.registry.get("ses_run")?.status).toBe("failed");
   }, 10_000);
+});
+
+function toolMessage(name: string, input: Record<string, unknown> | null) {
+  return {
+    type: "assistant",
+    content: [{ type: "tool", name, state: { status: "completed", input } }],
+  };
+}
+
+function listingClient(
+  pages: Array<{ data: unknown[]; next?: string }>,
+  diff: unknown[] = [],
+): PreparedRun["client"] {
+  return {
+    api: {
+      session: { diff: async () => diff },
+      message: {
+        list: async (input: { cursor?: string }) => {
+          const page = pages[input.cursor ? Number(input.cursor) : 0] ?? { data: [] };
+          return { data: page.data, cursor: { next: page.next ?? null } };
+        },
+      },
+    },
+  } as unknown as PreparedRun["client"];
+}
+
+describe("countChangedFiles outside git", () => {
+  it("prefers OpenCode's session diff", async () => {
+    const client = listingClient([{ data: [toolMessage("write", { path: "a.js" })] }], [{}, {}]);
+    expect(await countChangedFiles(session(), client)).toBe(2);
+  });
+
+  it("follows cursors and dedupes symlinked paths", async () => {
+    const cwd = await tempDir();
+    const link = `${cwd}-link`;
+    await fs.promises.symlink(cwd, link);
+    tempDirs.push(link);
+    const client = listingClient([
+      { data: [toolMessage("write", { path: "a.js" }), toolMessage("edit", null)], next: "1" },
+      { data: [toolMessage("edit", { path: path.join(link, "a.js") })] },
+    ]);
+    const record = { ...session(), cwd: fs.realpathSync(cwd) };
+    expect(await countChangedFiles(record, client)).toBe(1);
+  });
+
+  it("returns null when the history exceeds the page cap", async () => {
+    const pages = Array.from({ length: 30 }, (_, index) => ({
+      data: [toolMessage("write", { path: `f${index}.js` })],
+      next: String(index + 1),
+    }));
+    expect(await countChangedFiles(session(), listingClient(pages))).toBeNull();
+  });
 });
