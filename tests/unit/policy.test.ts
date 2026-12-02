@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { DEFAULT_CONFIG, SecurityConfigSchema } from "../../src/config/config.js";
+import { wildcardToRegExp } from "../../src/security/paths.js";
 import {
   buildPermissionRules,
   PROFILE_CAPABILITIES,
@@ -79,6 +80,37 @@ describe("buildPermissionRules", () => {
     expect(hasRule(rules, "external_directory", "*", "deny")).toBe(false);
     expect(hasRule(rules, "shell", "git push*", "deny")).toBe(false);
     expect(hasRule(rules, "shell", "git commit*", "deny")).toBe(false);
+  });
+
+  it("denies killing processes by name or port, but not by pid", () => {
+    const rules = buildPermissionRules("code", DEFAULT_CONFIG.security);
+    const denied = (command: string) =>
+      rules.some(
+        (rule) =>
+          rule.action === "shell" &&
+          rule.effect === "deny" &&
+          wildcardToRegExp(rule.resource).test(command),
+      );
+    // Subcommands as OpenCode checks them; the first is from issue #9.
+    for (const command of [
+      "xargs kill",
+      "xargs -r kill -9",
+      "pkill -f http.server",
+      "killall python3",
+      "fuser -k 8765/tcp",
+      "kill $(lsof -ti tcp:8765)",
+      "kill -9 `cat server.pid`",
+    ]) {
+      expect(denied(command)).toBe(true);
+    }
+    for (const command of ["kill 4242", "kill -TERM 4242", "lsof -ti tcp:8765", "xargs grep x"]) {
+      expect(denied(command)).toBe(false);
+    }
+    const allowed = buildPermissionRules(
+      "code",
+      SecurityConfigSchema.parse({ denyBroadKill: false }),
+    );
+    expect(hasRule(allowed, "shell", "pkill*", "deny")).toBe(false);
   });
 
   it("never emits ask rules (headless bridge)", () => {

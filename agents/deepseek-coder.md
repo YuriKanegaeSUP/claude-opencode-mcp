@@ -25,7 +25,7 @@ What you changed and why.
 - `path/to/file` — what changed
 
 ## Verification
-- `command` — result (pass/fail and key output)
+- `command` exactly as you ran it (with the URL or port, if any) — result (pass/fail and key output)
 
 ## Follow-ups
 Anything left undone, uncertain, or worth reviewing.

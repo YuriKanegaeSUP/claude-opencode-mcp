@@ -12,6 +12,12 @@ export const SecurityConfigSchema = z
     protectEnvFiles: z.boolean().default(true),
     denyGitPush: z.boolean().default(true),
     denyGitCommit: z.boolean().default(true),
+    /**
+     * Deny killing processes by name or by port (`pkill`, `killall`, `fuser -k`,
+     * `kill` fed by xargs or `$(...)`), which can hit processes the agent did not
+     * start. `kill <pid>` stays allowed.
+     */
+    denyBroadKill: z.boolean().default(true),
     /** Policy for paths outside the workspace (headless bridge defaults to deny). */
     externalDirectory: PermissionActionSchema.default("deny"),
     /** Extra wildcard patterns to protect, e.g. `secrets/*`. */

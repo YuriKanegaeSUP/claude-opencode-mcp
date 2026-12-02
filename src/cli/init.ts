@@ -33,6 +33,7 @@ const CONFIG_TEMPLATE = {
     protectEnvFiles: true,
     denyGitPush: true,
     denyGitCommit: true,
+    denyBroadKill: true,
   },
   timeouts: {
     execution: 600000,

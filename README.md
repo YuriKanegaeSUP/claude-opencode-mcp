@@ -238,7 +238,7 @@ Run one task in a fresh session and wait for the agent's answer.
 ```
 
 Returns `{ status, task_status, session_id, agent, cwd, model, summary,
-findings, files_changed, duration_ms, truncated, error? }`.
+findings, files_changed, commands_run, duration_ms, truncated, error? }`.
 
 `status` says how the run ended; `task_status` says where the task stands. Every
 prompt asks the agent to end with a `STATUS: <value>` line, and the bridge sets
@@ -265,6 +265,9 @@ deny caught, and granting `allow_edits` will still leave that file protected.
 - `allow_edits` / `allow_bash` grant or revoke edits and shell commands for the
   run (safe permission profiles; sensitive files and git history stay
   protected).
+- `commands_run` lists the shell commands the agent ran in this call, oldest
+  first (the last 100, each clipped to 500 characters), so the orchestrator can
+  check side effects without trusting the summary.
 - `files_changed` counts the files changed in the session: a git diff against
   the session baseline, or, outside a git repository, the distinct files
   touched by the agent's `edit`/`write`/`apply_patch` calls. It is `null` when
@@ -447,6 +450,7 @@ Extra file: `CLAUDE_OPENCODE_CONFIG=/path/to/config.json` (highest precedence).
     "protectEnvFiles": true,
     "denyGitPush": true,
     "denyGitCommit": true,
+    "denyBroadKill": true,
     "externalDirectory": "deny",
     "extraProtectedPatterns": []
   },

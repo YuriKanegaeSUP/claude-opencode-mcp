@@ -53,7 +53,7 @@ export function permissionDenials(messages: SessionMessageInfo[]): Map<string, P
 }
 
 const EDIT_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "apply_patch"]);
-const SHELL_TOOLS: ReadonlySet<string> = new Set(["shell", "bash"]);
+export const SHELL_TOOLS: ReadonlySet<string> = new Set(["shell", "bash"]);
 
 function actionOf(denial: PermissionDenial): string {
   return denial.action ?? (EDIT_TOOLS.has(denial.tool) ? "edit" : denial.tool);

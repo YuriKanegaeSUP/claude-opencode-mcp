@@ -2,9 +2,16 @@ import { describe, expect, it, jest } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { SessionMessageInfo } from "@opencode/client";
 import { DEFAULT_CONFIG } from "../../src/config/config.js";
 import { BridgeError, serializeError } from "../../src/errors.js";
-import { describeError, parseModelRef, resolveModel } from "../../src/opencode/run.js";
+import {
+  commandsRun,
+  describeError,
+  parseModelRef,
+  resolveModel,
+  shellCommands,
+} from "../../src/opencode/run.js";
 import { createSessionRecord, SessionRegistry } from "../../src/opencode/sessions.js";
 import { createLogger } from "../../src/util/logger.js";
 
@@ -227,5 +234,32 @@ describe("serializeError", () => {
 
   it("wraps unknown errors", () => {
     expect(serializeError(new Error("boom")).code).toBe("INTERNAL_ERROR");
+  });
+});
+
+describe("shell commands", () => {
+  it("keeps shell commands oldest first, capped and clipped", () => {
+    const part = (id: string, created: number, name: string, command: unknown) => ({
+      type: "tool",
+      id,
+      name,
+      time: { created },
+      state: { status: "completed", input: { command } },
+    });
+    const messages = [
+      {
+        type: "assistant",
+        content: [
+          part("b", 2, "shell", "x".repeat(600)),
+          part("c", 3, "read", "ignored"),
+          part("d", 4, "bash", 42),
+        ],
+      },
+      { type: "assistant", content: [part("a", 1, "shell", "ls")] },
+    ] as unknown as SessionMessageInfo[];
+    const run = commandsRun(shellCommands(messages));
+    expect(run).toHaveLength(2);
+    expect(run[0]).toBe("ls");
+    expect(run[1]).toHaveLength(501);
   });
 });

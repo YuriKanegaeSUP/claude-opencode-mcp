@@ -61,8 +61,25 @@ function gitSafetyShellRules(security: SecurityConfig): PermissionRule[] {
       rules.push({ action: "shell", resource: pattern, effect: "deny" });
     }
   }
+  if (security.denyBroadKill) {
+    // OpenCode checks each subcommand of a pipeline separately, so `lsof … | xargs kill`
+    // is matched by `xargs kill*`.
+    for (const pattern of BROAD_KILL_PATTERNS) {
+      rules.push({ action: "shell", resource: pattern, effect: "deny" });
+    }
+  }
   return rules;
 }
+
+const BROAD_KILL_PATTERNS = [
+  "pkill*",
+  "killall*",
+  "fuser *-k*",
+  "xargs kill*",
+  "xargs * kill*",
+  "kill *$(*",
+  "kill *`*",
+];
 
 /**
  * Build the OpenCode 2 permission rules for an agent profile.

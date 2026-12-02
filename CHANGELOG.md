@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `commands_run` on `delegate_task` and `send_message` results: the shell
+  commands the agent ran in that call (#9).
+- `security.denyBroadKill` (default `true`) denies `pkill`, `killall`,
+  `fuser -k` and `kill` fed by `xargs` or command substitution, and agents with
+  shell access are told to stop only the processes they started (#9).
+
 - `task_status` on `delegate_task`, `send_message` and `get_session` results:
   `awaiting_input`, `awaiting_permission`, `in_progress`, `completed`,
   `failed`, `aborted`, `timed_out`, `blocked_by_policy` or `unknown`. Agents

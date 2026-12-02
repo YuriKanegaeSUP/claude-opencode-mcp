@@ -595,6 +595,34 @@ describe("get_diff", () => {
     expect(diff.diff).toContain("+export const a = 2;");
   });
 
+  it("returns the shell commands the agent ran and asks it to stop only its own processes", async () => {
+    let prompt = "";
+    await setupApp({
+      fakeOptions: {
+        onPrompt: (request) => {
+          prompt = request.text;
+          return {
+            text: "Tested.\n\nSTATUS: completed",
+            toolCalls: [
+              { name: "shell", input: { command: "python3 -m http.server 8765 &" } },
+              { name: "read", input: { path: "index.html" } },
+              { name: "shell", input: { command: "kill 4242" } },
+            ],
+          };
+        },
+      },
+    });
+    const workspace = await tempDir();
+    const delegated = parse(
+      await client.callTool({
+        name: "delegate_task",
+        arguments: { cwd: workspace, agent: "deepseek-coder", task: "Test in a browser" },
+      }),
+    );
+    expect(delegated.commands_run).toEqual(["python3 -m http.server 8765 &", "kill 4242"]);
+    expect(prompt).toContain("Only stop processes you started");
+  });
+
   it("counts files from edit tool calls when the workspace is not a git repo", async () => {
     const workspace = await tempDir("co-nogit-");
     await setupApp({
