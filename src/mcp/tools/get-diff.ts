@@ -1,11 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { BridgeError } from "../../errors.js";
-import type { WorkspaceClient } from "../../opencode/client.js";
-import type { OpenCodeFileDiff } from "../../types/index.js";
 import { diffSinceBaseline, type GitBaseline } from "../../util/git.js";
 import { requestId, truncate } from "../../util/text.js";
-import { type AppContext, assertSession, loadWorkspaceConfig } from "../execute.js";
+import { type AppContext, assertSession, loadWorkspaceConfig, opencodeDiff } from "../execute.js";
 import { errorResult, jsonResult } from "../tool-utils.js";
 
 function baselineFromSession(sessionBaseline: {
@@ -21,19 +19,6 @@ function baselineFromSession(sessionBaseline: {
     unborn: sessionBaseline.unborn,
     dirty: sessionBaseline.stashRef !== null,
   };
-}
-
-async function opencodeDiff(
-  client: WorkspaceClient,
-  sessionId: string,
-): Promise<OpenCodeFileDiff[] | null> {
-  try {
-    const result = await client.api.session.diff({ sessionID: sessionId });
-    if (!result || result.length === 0) return null;
-    return result;
-  } catch {
-    return null;
-  }
 }
 
 export function registerGetDiff(server: McpServer, ctx: AppContext): void {

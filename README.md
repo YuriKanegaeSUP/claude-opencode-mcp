@@ -265,8 +265,14 @@ deny caught, and granting `allow_edits` will still leave that file protected.
 - `allow_edits` / `allow_bash` grant or revoke edits and shell commands for the
   run (safe permission profiles; sensitive files and git history stay
   protected).
+- `files_changed` counts the files changed in the session: a git diff against
+  the session baseline, or, outside a git repository, the distinct files
+  touched by the agent's `edit`/`write`/`apply_patch` calls. It is `null` when
+  the count cannot be determined.
 - `findings` are parsed from a `## Findings` section:
-  `- [severity: high] Title (path/to/file:42) — detail`.
+  `- [severity: high] Title (path/to/file:42) — detail`. Bullets under
+  `## Follow-ups` (the coder agent's open items) are included as well, even
+  without a severity or location.
 
 ### `create_session`
 

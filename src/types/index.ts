@@ -81,7 +81,8 @@ export interface DelegateResult {
   model: string | null;
   summary: string;
   findings: Finding[];
-  files_changed: number;
+  /** Files changed in the session so far; null when it cannot be determined. */
+  files_changed: number | null;
   duration_ms: number;
   truncated: boolean;
   error?: { code: string; message: string; details?: Record<string, unknown> };
