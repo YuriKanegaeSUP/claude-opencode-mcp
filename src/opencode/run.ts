@@ -5,7 +5,7 @@ import type { PermissionDenial, RunProgress, RunResult } from "../types/index.js
 import type { Logger } from "../util/logger.js";
 import { extractFindings, stripAnsi } from "../util/text.js";
 import { locationOf, type WorkspaceClient } from "./client.js";
-import { permissionDenials } from "./task-status.js";
+import { permissionDenials, SHELL_TOOLS } from "./task-status.js";
 
 export interface ModelRef {
   providerID: string;
@@ -277,6 +277,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
   let sawActivity = false;
   // Collected on every poll: the message window holds only the last 50 steps.
   const denials = new Map<string, PermissionDenial>();
+  const commands = new Map<string, ShellCommand>();
   let resolveOutcome: ((outcome: RunOutcome) => void) | null = null;
 
   const abortSession = async (): Promise<void> => {
@@ -374,6 +375,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
         sawActivity,
         elapsed,
         denials,
+        commands,
       });
       sawActivity = evaluation.sawActivity;
       if (evaluation.outcome) settle(evaluation.outcome);
@@ -392,7 +394,10 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
   }
 
   if (outcome.kind !== "done") {
-    return incompleteRunResult(outcome, input, durationMs, emit);
+    return {
+      ...(await incompleteRunResult(outcome, input, durationMs, emit)),
+      commands: commandsRun(commands, denials),
+    };
   }
 
   const message = outcome.message;
@@ -403,6 +408,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     }
     return {
       ...failedResult(mapped, durationMs),
+      commands: commandsRun(commands, denials),
       ...(message.id ? { messageID: message.id } : {}),
     };
   }
@@ -419,6 +425,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     summary,
     findings: extractFindings(summary),
     denials: [...denials.values()],
+    commands: commandsRun(commands, denials),
     durationMs,
     ...(message.id ? { messageID: message.id } : {}),
     truncated: false,
@@ -444,6 +451,8 @@ interface PollContext {
   elapsed: number;
   /** Accumulates denials by tool-call id across polls. */
   denials: Map<string, PermissionDenial>;
+  /** Accumulates shell commands by tool-call id across polls. */
+  commands: Map<string, ShellCommand>;
 }
 
 interface PollEvaluation {
@@ -454,6 +463,7 @@ interface PollEvaluation {
 function evaluatePoll(messages: SessionMessageInfo[], ctx: PollContext): PollEvaluation {
   const fresh = messagesAfter(messages, ctx.baseline.ids, ctx.baseline.createdAt);
   for (const [id, denial] of permissionDenials(fresh)) ctx.denials.set(id, denial);
+  for (const [id, command] of shellCommands(fresh)) ctx.commands.set(id, command);
   const sawActivity = ctx.sawActivity || fresh.length > 0;
   const newest = newestAssistant(fresh);
 
@@ -618,6 +628,45 @@ function latestFreshText(fresh: SessionMessageInfo[]): string {
     if (text) return stripAnsi(text);
   }
   return "";
+}
+
+interface ShellCommand {
+  created: number;
+  command: string;
+}
+
+const MAX_COMMANDS = 100;
+const MAX_COMMAND_CHARS = 500;
+
+/** Shell commands the agent started in these messages, keyed by tool-call id. */
+export function shellCommands(messages: SessionMessageInfo[]): Map<string, ShellCommand> {
+  const commands = new Map<string, ShellCommand>();
+  for (const message of messages) {
+    if (message.type !== "assistant") continue;
+    for (const part of message.content) {
+      if (part.type !== "tool" || !SHELL_TOOLS.has(part.name)) continue;
+      const input = part.state.input;
+      const command = typeof input === "object" && input ? input.command : undefined;
+      if (typeof command !== "string" || !command) continue;
+      commands.set(part.id, { created: part.time?.created ?? 0, command });
+    }
+  }
+  return commands;
+}
+
+/** Commands that actually ran (permission-denied calls dropped), oldest first, capped and clipped. */
+export function commandsRun(
+  commands: Map<string, ShellCommand>,
+  denied: ReadonlyMap<string, unknown> = new Map(),
+): string[] {
+  return [...commands]
+    .filter(([id]) => !denied.has(id))
+    .map(([, entry]) => entry)
+    .sort((a, b) => a.created - b.created)
+    .slice(-MAX_COMMANDS)
+    .map(({ command }) =>
+      command.length > MAX_COMMAND_CHARS ? `${command.slice(0, MAX_COMMAND_CHARS - 1)}…` : command,
+    );
 }
 
 function delay(ms: number): Promise<void> {

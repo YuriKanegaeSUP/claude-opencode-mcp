@@ -155,6 +155,7 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
       summary: truncatedSummary.text,
       findings: result.findings,
       files_changed: filesChanged,
+      commands_run: result.commands ?? [],
       duration_ms: result.durationMs,
       truncated: truncatedSummary.truncated,
       ...(result.error

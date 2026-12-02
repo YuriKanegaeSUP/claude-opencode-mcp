@@ -83,6 +83,8 @@ export interface DelegateResult {
   findings: Finding[];
   /** Files changed in the session so far; null when it cannot be determined. */
   files_changed: number | null;
+  /** Shell commands the agent ran in this run, oldest first (last 100, each clipped). */
+  commands_run: string[];
   duration_ms: number;
   truncated: boolean;
   error?: { code: string; message: string; details?: Record<string, unknown> };
@@ -132,6 +134,8 @@ export interface RunResult {
   findings: Finding[];
   /** Tool calls in this run that a permission rule denied or the bridge declined. */
   denials?: PermissionDenial[];
+  /** Shell commands the agent ran in this run, oldest first. */
+  commands?: string[];
   error?: { code: string; message: string; details?: Record<string, unknown> };
   durationMs: number;
   messageID?: string;

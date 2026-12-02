@@ -58,6 +58,13 @@ function instructionLines(capabilities: ProfileCapabilities): string {
       "- Never run `git commit`, `git push`, or any other git command that rewrites history.",
     );
   }
+  if (capabilities.canRunBash) {
+    lines.push(
+      '- Only stop processes you started, by the PID you recorded (`kill "$PID"` with the `$!` you saved, or `kill $(cat server.pid)`). Never kill by name or port (pkill, killall, fuser -k, `lsof … | xargs kill`): other processes, such as the orchestrator\'s servers, may be running.',
+      "- Before starting a server, check that its port is free, and do not discard its errors: a port already in use means you would be talking to someone else's process.",
+      "- In your report, quote the commands you ran and the URLs or ports you used literally.",
+    );
+  }
   if (capabilities.canRunBash && !capabilities.canEdit) {
     lines.push(
       "- Only run commands needed for inspection, building or testing; never write files.",
