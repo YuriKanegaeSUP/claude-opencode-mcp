@@ -394,7 +394,10 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
   }
 
   if (outcome.kind !== "done") {
-    return incompleteRunResult(outcome, input, durationMs, emit);
+    return {
+      ...(await incompleteRunResult(outcome, input, durationMs, emit)),
+      commands: commandsRun(commands, denials),
+    };
   }
 
   const message = outcome.message;
@@ -405,6 +408,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     }
     return {
       ...failedResult(mapped, durationMs),
+      commands: commandsRun(commands, denials),
       ...(message.id ? { messageID: message.id } : {}),
     };
   }
@@ -421,7 +425,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     summary,
     findings: extractFindings(summary),
     denials: [...denials.values()],
-    commands: commandsRun(commands),
+    commands: commandsRun(commands, denials),
     durationMs,
     ...(message.id ? { messageID: message.id } : {}),
     truncated: false,
@@ -650,13 +654,18 @@ export function shellCommands(messages: SessionMessageInfo[]): Map<string, Shell
   return commands;
 }
 
-/** Oldest first, capped to the last commands, each clipped. */
-export function commandsRun(commands: Map<string, ShellCommand>): string[] {
-  return [...commands.values()]
+/** Commands that actually ran (permission-denied calls dropped), oldest first, capped and clipped. */
+export function commandsRun(
+  commands: Map<string, ShellCommand>,
+  denied: ReadonlyMap<string, unknown> = new Map(),
+): string[] {
+  return [...commands]
+    .filter(([id]) => !denied.has(id))
+    .map(([, entry]) => entry)
     .sort((a, b) => a.created - b.created)
     .slice(-MAX_COMMANDS)
     .map(({ command }) =>
-      command.length > MAX_COMMAND_CHARS ? `${command.slice(0, MAX_COMMAND_CHARS)}…` : command,
+      command.length > MAX_COMMAND_CHARS ? `${command.slice(0, MAX_COMMAND_CHARS - 1)}…` : command,
     );
 }
 

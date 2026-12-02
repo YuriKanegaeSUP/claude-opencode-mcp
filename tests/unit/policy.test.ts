@@ -84,13 +84,12 @@ describe("buildPermissionRules", () => {
 
   it("denies killing processes by name or port, but not by pid", () => {
     const rules = buildPermissionRules("code", DEFAULT_CONFIG.security);
+    // Last matching rule wins, as in OpenCode.
     const denied = (command: string) =>
-      rules.some(
-        (rule) =>
-          rule.action === "shell" &&
-          rule.effect === "deny" &&
-          wildcardToRegExp(rule.resource).test(command),
-      );
+      [...rules]
+        .reverse()
+        .find((rule) => rule.action === "shell" && wildcardToRegExp(rule.resource).test(command))
+        ?.effect === "deny";
     // Subcommands as OpenCode checks them; the first is from issue #9.
     for (const command of [
       "xargs kill",
@@ -99,11 +98,25 @@ describe("buildPermissionRules", () => {
       "killall python3",
       "fuser -k 8765/tcp",
       "kill $(lsof -ti tcp:8765)",
-      "kill -9 `cat server.pid`",
+      "kill -9 `ps aux | grep x`",
+      "kill -9 -1",
+      "kill 0",
+      "/usr/bin/pkill python3",
+      "sudo pkill node",
+      "fuser -mk 8765/tcp",
+      "npx kill-port 8765",
+      "lsof -ti tcp:8765 | xargs kill",
     ]) {
       expect(denied(command)).toBe(true);
     }
-    for (const command of ["kill 4242", "kill -TERM 4242", "lsof -ti tcp:8765", "xargs grep x"]) {
+    for (const command of [
+      "kill 4242",
+      "kill -TERM 4242",
+      "lsof -ti tcp:8765",
+      "xargs grep -n kill",
+      "kill $(cat server.pid)",
+      "kill -9 $(cat /tmp/app.pid)",
+    ]) {
       expect(denied(command)).toBe(false);
     }
     const allowed = buildPermissionRules(

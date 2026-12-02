@@ -257,9 +257,12 @@ describe("shell commands", () => {
       },
       { type: "assistant", content: [part("a", 1, "shell", "ls")] },
     ] as unknown as SessionMessageInfo[];
-    const run = commandsRun(shellCommands(messages));
+    const commands = shellCommands(messages);
+    const run = commandsRun(commands);
     expect(run).toHaveLength(2);
     expect(run[0]).toBe("ls");
-    expect(run[1]).toHaveLength(501);
+    expect(run[1]).toHaveLength(500);
+    // A permission-denied call did not run.
+    expect(commandsRun(commands, new Map([["a", {}]]))).toEqual([run[1] as string]);
   });
 });

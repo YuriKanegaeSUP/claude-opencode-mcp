@@ -109,7 +109,7 @@ the offending fields.
 | `protectEnvFiles` | `true` | Deny `read`/`edit` on `.env*`, keys, credentials and `.ssh/*` (examples stay readable). |
 | `denyGitPush` | `true` | Deny shell commands matching `git push*`. |
 | `denyGitCommit` | `true` | Deny shell commands matching `git commit*`. |
-| `denyBroadKill` | `true` | Deny killing processes by name or port: `pkill`, `killall`, `fuser -k`, and `kill` fed by `xargs`, `$(...)` or backticks. `kill <pid>` stays allowed, so agents can stop what they started. |
+| `denyBroadKill` | `true` | Deny killing processes by name or port: `pkill`, `killall`, `fuser -k`, and `kill` fed by `xargs`, `$(...)` or backticks. `kill <pid>` and `kill $(cat *.pid)` stay allowed, so agents can stop what they started. Best effort: `bash -c '…'` or `kill $VAR` are not caught. |
 | `externalDirectory` | `deny` | Policy for paths outside the workspace: `allow`, `ask` or `deny`. `ask` is discouraged in headless mode. |
 | `extraProtectedPatterns` | `[]` | Extra wildcard patterns to deny for read/edit, e.g. `secrets/*`. |
 

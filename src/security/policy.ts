@@ -62,24 +62,48 @@ function gitSafetyShellRules(security: SecurityConfig): PermissionRule[] {
     }
   }
   if (security.denyBroadKill) {
-    // OpenCode checks each subcommand of a pipeline separately, so `lsof … | xargs kill`
-    // is matched by `xargs kill*`.
     for (const pattern of BROAD_KILL_PATTERNS) {
       rules.push({ action: "shell", resource: pattern, effect: "deny" });
+    }
+    // After the denies (last match wins): stopping your own server from a pidfile.
+    for (const pattern of PIDFILE_KILL_PATTERNS) {
+      rules.push({ action: "shell", resource: pattern, effect: "allow" });
     }
   }
   return rules;
 }
 
+/**
+ * OpenCode 2.4.3 checks each subcommand of a pipeline on its own (`xargs kill`),
+ * and the `*|…` forms cover a whole command line. Best effort only: `bash -c`
+ * or `kill $PID` from a variable are not caught; the prompt rule is the main guard.
+ */
 const BROAD_KILL_PATTERNS = [
   "pkill*",
   "killall*",
-  "fuser *-k*",
+  "*/pkill*",
+  "*/killall*",
+  "sudo *kill*",
+  "env *pkill*",
+  "timeout *pkill*",
+  "timeout *killall*",
+  "*kill-port*",
+  "fuser *-*k*",
   "xargs kill*",
-  "xargs * kill*",
+  "xargs -* kill*",
+  "*| xargs kill*",
+  "*|xargs kill*",
+  "*| xargs -* kill*",
   "kill *$(*",
   "kill *`*",
+  "kill -1",
+  "kill *-1",
+  "kill 0",
+  "kill * 0",
+  "kill *-- -*",
 ];
+
+const PIDFILE_KILL_PATTERNS = ["kill $(cat *.pid)", "kill * $(cat *.pid)"];
 
 /**
  * Build the OpenCode 2 permission rules for an agent profile.
