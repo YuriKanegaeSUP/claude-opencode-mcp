@@ -250,7 +250,9 @@ files_changed, duration_ms, truncated, error? }`.
   touched by the agent's `edit`/`write`/`apply_patch` calls. It is `null` when
   the count cannot be determined.
 - `findings` are parsed from a `## Findings` section:
-  `- [severity: high] Title (path/to/file:42) — detail`.
+  `- [severity: high] Title (path/to/file:42) — detail`. Bullets under
+  `## Follow-ups` (the coder agent's open items) are included as well, even
+  without a severity or location.
 
 ### `create_session`
 
