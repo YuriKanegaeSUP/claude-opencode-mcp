@@ -1,10 +1,11 @@
 import type { SessionMessageAssistant, SessionMessageInfo } from "@opencode/client";
 import type { ResolvedConfig } from "../config/config.js";
 import { BridgeError } from "../errors.js";
-import type { RunProgress, RunResult } from "../types/index.js";
+import type { PermissionDenial, RunProgress, RunResult } from "../types/index.js";
 import type { Logger } from "../util/logger.js";
 import { extractFindings, stripAnsi } from "../util/text.js";
 import { locationOf, type WorkspaceClient } from "./client.js";
+import { permissionDenials } from "./task-status.js";
 
 export interface ModelRef {
   providerID: string;
@@ -274,6 +275,8 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
   let pollTimer: NodeJS.Timeout | null = null;
   let timeoutTimer: NodeJS.Timeout | null = null;
   let sawActivity = false;
+  // Collected on every poll: the message window holds only the last 50 steps.
+  const denials = new Map<string, PermissionDenial>();
   let resolveOutcome: ((outcome: RunOutcome) => void) | null = null;
 
   const abortSession = async (): Promise<void> => {
@@ -370,6 +373,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
         stall,
         sawActivity,
         elapsed,
+        denials,
       });
       sawActivity = evaluation.sawActivity;
       if (evaluation.outcome) settle(evaluation.outcome);
@@ -405,7 +409,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
 
   let summary = stripAnsi(assistantText(message.content));
   if (!summary) {
-    summary = await fallbackLatestText(input.client, input.sessionId);
+    summary = latestFreshText(outcome.fresh);
   }
 
   await emit({ progress: 100, message: "completed" });
@@ -414,6 +418,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
     status: "completed",
     summary,
     findings: extractFindings(summary),
+    denials: [...denials.values()],
     durationMs,
     ...(message.id ? { messageID: message.id } : {}),
     truncated: false,
@@ -421,7 +426,7 @@ export async function runPrompt(input: RunPromptInput): Promise<RunResult> {
 }
 
 type RunOutcome =
-  | { kind: "done"; message: SessionMessageAssistant }
+  | { kind: "done"; message: SessionMessageAssistant; fresh: SessionMessageInfo[] }
   | { kind: "timeout" }
   | { kind: "aborted" }
   | { kind: "not-accepted" }
@@ -437,6 +442,8 @@ interface PollContext {
   stall: StallState;
   sawActivity: boolean;
   elapsed: number;
+  /** Accumulates denials by tool-call id across polls. */
+  denials: Map<string, PermissionDenial>;
 }
 
 interface PollEvaluation {
@@ -446,11 +453,12 @@ interface PollEvaluation {
 
 function evaluatePoll(messages: SessionMessageInfo[], ctx: PollContext): PollEvaluation {
   const fresh = messagesAfter(messages, ctx.baseline.ids, ctx.baseline.createdAt);
+  for (const [id, denial] of permissionDenials(fresh)) ctx.denials.set(id, denial);
   const sawActivity = ctx.sawActivity || fresh.length > 0;
   const newest = newestAssistant(fresh);
 
   if (newest && isTerminalAssistant(newest)) {
-    return { outcome: { kind: "done", message: newest }, sawActivity };
+    return { outcome: { kind: "done", message: newest, fresh }, sawActivity };
   }
   if (detectStall(newest, ctx.busy, ctx.stall)) {
     return { outcome: { kind: "stalled" }, sawActivity };
@@ -602,20 +610,12 @@ function failedResult(mapped: RunErrorInfo, durationMs: number): RunResult {
   };
 }
 
-async function fallbackLatestText(client: WorkspaceClient, sessionId: string): Promise<string> {
-  try {
-    const result = await client.api.message.list({
-      sessionID: sessionId,
-      limit: 10,
-      order: "desc",
-    });
-    for (const message of result.data) {
-      if (message.type !== "assistant") continue;
-      const text = assistantText(message.content);
-      if (text) return stripAnsi(text);
-    }
-  } catch {
-    // ignored
+/** Newest assistant text of this run; earlier turns must not leak into it. */
+function latestFreshText(fresh: SessionMessageInfo[]): string {
+  for (const message of fresh) {
+    if (message.type !== "assistant") continue;
+    const text = assistantText(message.content);
+    if (text) return stripAnsi(text);
   }
   return "";
 }

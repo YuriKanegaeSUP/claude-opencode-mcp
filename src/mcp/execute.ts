@@ -9,7 +9,8 @@ import type { OpenCodeManager } from "../opencode/manager.js";
 import { apiModelRef, runPrompt } from "../opencode/run.js";
 import type { SessionRegistry } from "../opencode/sessions.js";
 import type { PreparedRun } from "../opencode/setup.js";
-import type { AgentSession, DelegateResult, OpenCodeFileDiff } from "../types/index.js";
+import { resolveTaskStatus } from "../opencode/task-status.js";
+import type { AgentSession, DelegateResult, OpenCodeFileDiff, RunResult } from "../types/index.js";
 import { diffSinceBaseline, type GitBaseline } from "../util/git.js";
 import type { Logger } from "../util/logger.js";
 import { truncate } from "../util/text.js";
@@ -83,7 +84,9 @@ async function applySessionAgentModel(prepared: PreparedRun, session: AgentSessi
   }
 }
 
-function runStatus(status: string): AgentSession["status"] {
+function runStatus(result: RunResult): AgentSession["status"] {
+  if (result.error?.code === "AGENT_ABORTED") return "aborted";
+  const status = result.status;
   if (status === "completed") return "completed";
   if (status === "timeout") return "timeout";
   return "failed";
@@ -99,7 +102,11 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
     cwd: session.cwd,
   });
 
-  ctx.registry.update(session.id, { status: "running", lastError: undefined });
+  ctx.registry.update(session.id, {
+    status: "running",
+    taskStatus: undefined,
+    lastError: undefined,
+  });
   ctx.manager.beginRun(prepared.serverKey, session.id);
 
   try {
@@ -117,9 +124,11 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
 
     const truncatedSummary = truncate(result.summary, prepared.config.limits.summaryChars);
     const filesChanged = await countChangedFiles(session, prepared.client);
+    const taskStatus = resolveTaskStatus(result, prepared.capabilities);
 
     ctx.registry.update(session.id, {
-      status: runStatus(result.status),
+      status: runStatus(result),
+      taskStatus,
       ...(truncatedSummary.text ? { lastSummary: truncatedSummary.text } : {}),
       ...(result.error
         ? { lastError: { code: result.error.code, message: result.error.message } }
@@ -130,6 +139,7 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
 
     runLogger.info("delegated run finished", {
       status: result.status,
+      task_status: taskStatus,
       duration_ms: result.durationMs,
       files_changed: filesChanged,
       findings: result.findings.length,
@@ -137,6 +147,7 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
 
     return {
       status: result.status,
+      task_status: taskStatus,
       session_id: session.id,
       agent: session.agent,
       cwd: session.cwd,
@@ -159,8 +170,10 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
   } catch (error) {
     const code = isBridgeError(error) ? error.code : "INTERNAL_ERROR";
     const message = error instanceof Error ? error.message : String(error);
+    const aborted = code === "AGENT_ABORTED";
     ctx.registry.update(session.id, {
-      status: code === "AGENT_ABORTED" ? "aborted" : "failed",
+      status: aborted ? "aborted" : "failed",
+      taskStatus: aborted ? "aborted" : "failed",
       lastError: { code, message },
     });
     throw error;

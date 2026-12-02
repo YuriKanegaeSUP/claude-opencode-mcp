@@ -237,8 +237,28 @@ Run one task in a fresh session and wait for the agent's answer.
 }
 ```
 
-Returns `{ status, session_id, agent, cwd, model, summary, findings,
-files_changed, duration_ms, truncated, error? }`.
+Returns `{ status, task_status, session_id, agent, cwd, model, summary,
+findings, files_changed, duration_ms, truncated, error? }`.
+
+`status` says how the run ended; `task_status` says where the task stands. Every
+prompt asks the agent to end with a `STATUS: <value>` line, and the bridge sets
+the values it observes itself:
+
+| `task_status` | When | What the orchestrator does |
+|---|---|---|
+| `awaiting_input` | The agent asked a question or needs a decision | Answer with `send_message` |
+| `awaiting_permission` | An edit or shell call was denied for lack of `allow_edits`/`allow_bash`, or an OpenCode `ask` was declined | Grant the permission or change the plan |
+| `in_progress` | The agent stopped with work left | Send "continue" or review the partial work |
+| `completed` | The agent declared the task done | Review (`get_diff`) and finish |
+| `failed` | The agent gave up, or the model/provider/bridge failed | Read the error and decide whether to retry |
+| `aborted` | Stopped by `abort_session` or the caller | Nothing |
+| `timed_out` | The run passed its `timeout` | Raise the timeout or split the task |
+| `blocked_by_policy` | A security rule denied an action (sensitive file, git commit/push, outside the workspace) and the agent declared no status | Adjust the task |
+| `unknown` | The agent wrote no `STATUS:` line | Read the summary |
+
+An agent without edit permission that tries to edit a sensitive file is reported
+as `awaiting_permission`: the bridge cannot tell which file the blanket edit
+deny caught, and granting `allow_edits` will still leave that file protected.
 
 - `paths` are exploration hints, not a boundary — the agent may inspect the
   whole workspace.
@@ -275,7 +295,7 @@ Continue a session; the agent keeps its context and permission level.
 
 ### `get_session`
 
-Returns the stored session state plus live OpenCode status
+Returns the stored session state, including the latest `task_status`, plus live OpenCode status
 (`opencode.status` is `idle`, `busy` or `retry` when a server is running).
 
 ### `get_diff`

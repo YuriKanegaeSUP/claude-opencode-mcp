@@ -50,6 +50,7 @@ function sessionPayload(session: AgentSession, maxChars: number, live: LiveState
     model: session.model,
     title: session.title,
     status: session.status,
+    ...(session.taskStatus ? { task_status: session.taskStatus } : {}),
     ...(session.canEdit !== undefined ? { can_edit: session.canEdit } : {}),
     ...(session.canRunBash !== undefined ? { can_run_bash: session.canRunBash } : {}),
     created_at: session.createdAt,
