@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `isolation` config: a bridge-started OpenCode server no longer hands
+  delegated agents the MCP servers and skills from your global OpenCode
+  config. Allow them globally (`isolation.mcp.allow`, `isolation.skills.allow`,
+  or `enabled: true` for all) or per agent (`agents.<name>.isolation`).
+  `list_agents` reports `mcp` and `skills` per agent (#10).
 - `commands_run` on `delegate_task` and `send_message` results: the shell
   commands the agent ran in that call (#9).
 - `security.denyBroadKill` (default `true`) denies `pkill`, `killall`,

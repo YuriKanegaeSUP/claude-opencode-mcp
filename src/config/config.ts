@@ -27,6 +27,35 @@ export const SecurityConfigSchema = z
 
 export type SecurityConfig = z.infer<typeof SecurityConfigSchema>;
 
+/** Exact MCP server / skill names: a wildcard would allow, or deny, far more than one name. */
+const IsolationNamesSchema = z.array(
+  z.string().regex(/^[^*?\s]+$/, "must be an exact name, without wildcards or spaces"),
+);
+
+const IsolationListSchema = z
+  .object({
+    /** true: the agent gets every MCP server / skill of the user's OpenCode config. */
+    enabled: z.boolean().default(false),
+    /** Names still allowed when `enabled` is false. */
+    allow: IsolationNamesSchema.default([]),
+  })
+  .prefault({});
+
+/** What a bridge-started OpenCode server takes from the user's own OpenCode config. */
+export const IsolationSchema = z
+  .object({ mcp: IsolationListSchema, skills: IsolationListSchema })
+  .prefault({});
+
+const AgentAllowSchema = z.object({ allow: IsolationNamesSchema });
+
+/** Per-agent allow lists; each replaces the global `isolation.<kind>.allow` for that agent. */
+export const AgentIsolationSchema = z.object({
+  mcp: AgentAllowSchema.optional(),
+  skills: AgentAllowSchema.optional(),
+});
+
+export type AgentIsolation = z.infer<typeof AgentIsolationSchema>;
+
 export const AgentOverrideSchema = z.object({
   description: z.string().optional(),
   model: z.string().nullable().optional(),
@@ -36,6 +65,7 @@ export const AgentOverrideSchema = z.object({
   prompt: z.string().optional(),
   profile: z.enum(["read", "review", "edit", "code", "test"]).optional(),
   enabled: z.boolean().optional(),
+  isolation: AgentIsolationSchema.optional(),
 });
 
 export type AgentOverride = z.infer<typeof AgentOverrideSchema>;
@@ -82,6 +112,7 @@ export const BridgeConfigSchema = z.object({
     })
     .prefault({}),
   security: SecurityConfigSchema,
+  isolation: IsolationSchema,
   limits: z
     .object({
       summaryChars: z.number().int().positive().default(6_000),

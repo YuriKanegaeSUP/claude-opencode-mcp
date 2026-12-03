@@ -119,6 +119,8 @@ export interface AgentDefinition {
   temperature?: number;
   /** Permission profile override (only honoured for project/configured agents). */
   profile?: import("../security/policy.js").AgentProfile;
+  /** MCP servers / skills this agent may use (configured agents only). */
+  isolation?: import("../config/config.js").AgentIsolation;
   source: "builtin" | "project";
 }
 

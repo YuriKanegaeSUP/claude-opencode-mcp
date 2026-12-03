@@ -1,4 +1,4 @@
-import type { SecurityConfig } from "../config/config.js";
+import type { AgentIsolation, ResolvedConfig, SecurityConfig } from "../config/config.js";
 import type { PermissionAction, PermissionRule } from "../types/index.js";
 import { DEFAULT_SENSITIVE_PATTERNS, SENSITIVE_ALLOWLIST } from "./paths.js";
 
@@ -158,4 +158,72 @@ export function profileForAgent(name: string): AgentProfile | null {
     default:
       return null;
   }
+}
+
+export type IsolationKind = "mcp" | "skills";
+
+const ISOLATION_KINDS: IsolationKind[] = ["mcp", "skills"];
+const POLICY_ACTION: Record<IsolationKind, string> = { mcp: "mcp.use", skills: "skill.use" };
+
+/** Names an agent may use, or null when that kind is not isolated. */
+export function isolationAllow(
+  config: ResolvedConfig,
+  kind: IsolationKind,
+  agentIsolation?: AgentIsolation,
+): string[] | null {
+  if (config.isolation[kind].enabled) return null;
+  return agentIsolation?.[kind]?.allow ?? config.isolation[kind].allow;
+}
+
+/** Every name some agent may use: the server allows these, agent rules narrow them. */
+function isolationUnion(config: ResolvedConfig, kind: IsolationKind): string[] {
+  const names = new Set(config.isolation[kind].allow);
+  for (const override of Object.values(config.agents)) {
+    if (override.enabled === false) continue;
+    for (const name of override.isolation?.[kind]?.allow ?? []) names.add(name);
+  }
+  return [...names];
+}
+
+/**
+ * Server-wide OpenCode policies for a bridge-started server: deny every MCP
+ * server and skill from the user's OpenCode config except the allowed ones.
+ * Policies are ordered and the last match wins, so the allows follow the deny.
+ */
+export function isolationPolicies(config: ResolvedConfig): PermissionRule[] {
+  const policies: PermissionRule[] = [];
+  for (const kind of ISOLATION_KINDS) {
+    if (config.isolation[kind].enabled) continue;
+    const action = POLICY_ACTION[kind];
+    policies.push({ action, resource: "*", effect: "deny" });
+    for (const name of isolationUnion(config, kind)) {
+      policies.push({ action, resource: name, effect: "allow" });
+    }
+  }
+  return policies;
+}
+
+/**
+ * Agent rules that hide the server-allowed MCP servers and skills this agent
+ * is not allowed. OpenCode 2.4.3 names MCP tool permissions `<server>_<tool>`
+ * and skill permissions `skill` with the skill name as resource.
+ */
+export function isolationRules(
+  config: ResolvedConfig,
+  agentIsolation?: AgentIsolation,
+): PermissionRule[] {
+  const rules: PermissionRule[] = [];
+  for (const kind of ISOLATION_KINDS) {
+    const allow = isolationAllow(config, kind, agentIsolation);
+    if (!allow) continue;
+    for (const name of isolationUnion(config, kind)) {
+      if (allow.includes(name)) continue;
+      rules.push(
+        kind === "mcp"
+          ? { action: `${name}_*`, resource: "*", effect: "deny" }
+          : { action: "skill", resource: name, effect: "deny" },
+      );
+    }
+  }
+  return rules;
 }

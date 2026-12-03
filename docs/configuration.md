@@ -48,6 +48,10 @@ the offending fields.
     "externalDirectory": "deny",
     "extraProtectedPatterns": []
   },
+  "isolation": {
+    "mcp": { "enabled": false, "allow": [] },
+    "skills": { "enabled": false, "allow": [] }
+  },
   "limits": {
     "summaryChars": 6000,
     "sessionChars": 20000,
@@ -112,6 +116,38 @@ the offending fields.
 | `denyBroadKill` | `true` | Deny killing processes by name or port: `pkill`, `killall`, `fuser -k`, and `kill` fed by `xargs`, `$(...)` or backticks. `kill <pid>` and `kill $(cat *.pid)` stay allowed, so agents can stop what they started. Best effort: `bash -c '…'` or `kill $VAR` are not caught. |
 | `externalDirectory` | `deny` | Policy for paths outside the workspace: `allow`, `ask` or `deny`. `ask` is discouraged in headless mode. |
 | `extraProtectedPatterns` | `[]` | Extra wildcard patterns to deny for read/edit, e.g. `secrets/*`. |
+
+### `isolation`
+
+A bridge-started OpenCode server reads your global OpenCode config, so by
+default it would hand every delegated agent your MCP servers and skills. The
+bridge denies them instead, through OpenCode `policies` (`mcp.use`,
+`skill.use`) in its own inline config. Your OpenCode config files are never
+changed, and OpenCode started outside the bridge keeps everything.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `mcp.enabled` | `false` | `true` gives every agent all your MCP servers (no isolation). |
+| `mcp.allow` | `[]` | MCP server names every agent may use, e.g. `["playwright"]`. |
+| `skills.enabled` | `false` | `true` gives every agent all your skills. |
+| `skills.allow` | `[]` | Skill names every agent may use. |
+
+Per agent, `agents.<name>.isolation.mcp.allow` / `.skills.allow` replace the
+global list for that agent only:
+
+```json
+{ "agents": { "deepseek-tester": { "isolation": { "mcp": { "allow": ["playwright"] } } } } }
+```
+
+- `enabled: true` turns isolation off for every agent; per-agent `allow`
+  lists are then ignored.
+- Names are exact (no wildcards). An agent denied server `github` also loses a
+  server named `github_<anything>`, because OpenCode names MCP tool
+  permissions `<server>_<tool>`.
+- Like other lists, an `allow` in the project config replaces the global one.
+- `list_agents` shows what each agent gets (`mcp`, `skills`: a list, or
+  `"all"`). Isolation does not apply to an external server (`opencode.url`),
+  shown as `"unmanaged"`.
 
 ### `limits`
 

@@ -318,7 +318,8 @@ Stops a running delegation. Safe to call when the session is idle.
 ### `list_agents`
 
 Lists the built-in agents plus project-local agents from
-`.claude-opencode/agents/`, with `read_only`, `can_edit`, `can_run_bash` flags.
+`.claude-opencode/agents/`, with `read_only`, `can_edit`, `can_run_bash` flags
+and the MCP servers and skills each agent may use (`mcp`, `skills`).
 
 ## Agents
 
@@ -395,6 +396,7 @@ its working directory.
 | Subagent spawning (`task`) | denied | OpenCode permissions |
 | Interactive questions (`question`) | denied (headless) | OpenCode permissions |
 | `ask` permission rules | never emitted by the bridge | OpenCode permissions |
+| MCP servers and skills from your global OpenCode config | denied unless allowed in `isolation` | OpenCode policies |
 
 The bridge also listens to OpenCode's event stream and **auto-rejects** any
 permission request that would otherwise wait for a human, so a delegated run can
