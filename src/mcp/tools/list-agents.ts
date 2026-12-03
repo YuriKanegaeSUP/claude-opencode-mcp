@@ -7,6 +7,7 @@ import {
   loadProjectAgentDefinitions,
 } from "../../opencode/agents.js";
 import { getBuiltinDefinitions } from "../../opencode/setup.js";
+import { isolationAllow } from "../../security/policy.js";
 import { requestId } from "../../util/text.js";
 import { resolveWorkspace } from "../../workspace/resolver.js";
 import { type AppContext, loadWorkspaceConfig } from "../execute.js";
@@ -71,6 +72,13 @@ export function registerListAgents(server: McpServer, ctx: AppContext): void {
                 can_edit: capabilities.canEdit,
                 can_run_bash: capabilities.canRunBash,
                 model: definition.model ?? config.defaults.model,
+                // An external server (opencode.url) keeps its own MCP/skill config.
+                mcp: config.opencode.url
+                  ? "unmanaged"
+                  : (isolationAllow(config, "mcp", definition.isolation) ?? "all"),
+                skills: config.opencode.url
+                  ? "unmanaged"
+                  : (isolationAllow(config, "skills", definition.isolation) ?? "all"),
                 source: definition.source,
               };
             }),

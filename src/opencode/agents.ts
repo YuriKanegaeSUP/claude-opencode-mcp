@@ -7,6 +7,7 @@ import { BridgeError } from "../errors.js";
 import {
   type AgentProfile,
   buildPermissionRules,
+  isolationRules,
   PROFILE_CAPABILITIES,
   type ProfileCapabilities,
   profileForAgent,
@@ -256,6 +257,7 @@ function applyAgentOverride(
     ...(override.model !== undefined ? { model: override.model } : {}),
     ...(override.temperature !== undefined ? { temperature: override.temperature } : {}),
     ...(override.profile !== undefined ? { profile: override.profile } : {}),
+    ...(override.isolation !== undefined ? { isolation: override.isolation } : {}),
   };
 }
 
@@ -271,7 +273,10 @@ export function agentPermissionRules(
   definition: AgentDefinition,
   config: ResolvedConfig,
 ): PermissionRule[] {
-  return buildPermissionRules(agentProfile(definition), config.security);
+  return [
+    ...buildPermissionRules(agentProfile(definition), config.security),
+    ...isolationRules(config, definition.isolation),
+  ];
 }
 
 /** Orchestrator-supplied per-call permission override. */

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { deepMerge, type ResolvedConfig } from "../config/config.js";
 import { BridgeError } from "../errors.js";
+import { isolationPolicies } from "../security/policy.js";
 import type { Logger } from "../util/logger.js";
 import { BinaryResolver, type ResolveBinaryOptions } from "./binary.js";
 import {
@@ -71,12 +72,14 @@ function buildConfigHash(config: ResolvedConfig, agentConfig: Record<string, unk
     binary: config.opencode.binary,
     defaults: config.defaults,
     security: config.security,
+    isolation: config.isolation,
   });
 }
 
-function mergeInlineConfig(
+export function mergeInlineConfig(
   existing: string | undefined,
   agentConfig: Record<string, unknown>,
+  policies: unknown[] = [],
 ): string {
   let base: Record<string, unknown> = {};
   if (existing?.trim()) {
@@ -89,7 +92,12 @@ function mergeInlineConfig(
       // ignore malformed inherited config content
     }
   }
-  return JSON.stringify(deepMerge(base, { agents: agentConfig }));
+  // Arrays replace on merge: append the isolation policies so inherited ones still apply first.
+  const inherited = Array.isArray(base.policies) ? base.policies : [];
+  const merged = deepMerge(base, { agents: agentConfig });
+  return JSON.stringify(
+    policies.length > 0 ? { ...merged, policies: [...inherited, ...policies] } : merged,
+  );
 }
 
 export class OpenCodeManager {
@@ -487,6 +495,7 @@ export class OpenCodeManager {
     childEnv.OPENCODE_CONFIG_CONTENT = mergeInlineConfig(
       this.env.OPENCODE_CONFIG_CONTENT,
       input.agentConfig,
+      isolationPolicies(config),
     );
     if (config.opencode.logLevel) {
       // V2 removed the `logLevel` config field and only accepts lowercase
