@@ -51,26 +51,33 @@ export async function resolveModel(
   if (raw) return parseModelRef(raw, config.defaults.provider);
 
   const deadline = Date.now() + timeoutMs;
+  const wanted = config.defaults.provider.trim().toLowerCase();
   let lastError: unknown = null;
+  let mismatch: ModelRef | null = null;
   while (Date.now() < deadline) {
     try {
-      const result = await client.api.model.default({ location: locationOf(client) });
-      const info = result.data;
-      if (info) {
-        return { providerID: info.providerID, modelID: info.modelID || info.id };
+      const info = (await client.api.model.default({ location: locationOf(client) })).data;
+      const modelID = info?.modelID || info?.id;
+      if (info?.providerID && modelID) {
+        const ref = { providerID: info.providerID, modelID };
+        if (ref.providerID.toLowerCase() === wanted) return ref;
+        // OpenCode's default can come from any provider; never run silently on another
+        // one (#12). Keep polling: the location may still be loading its config.
+        mismatch = ref;
       }
     } catch (error) {
       lastError = error;
     }
     await delay(300);
   }
+  if (mismatch) throw providerMismatch(mismatch, config);
 
   throw new BridgeError(
     "MODEL_NOT_AVAILABLE",
     [
       `No default model is available for provider "${config.defaults.provider}".`,
       'Set `defaults.model` (for example "deepseek/deepseek-v4-flash") in the bridge config,',
-      "or configure a default model in OpenCode, or pass `model` to delegate_task.",
+      "or configure a default model in OpenCode, or pass `model` to delegate_task or create_session.",
     ].join(" "),
     {
       details: {
@@ -79,6 +86,19 @@ export async function resolveModel(
       },
       ...(lastError !== null ? { cause: lastError } : {}),
     },
+  );
+}
+
+function providerMismatch(ref: ModelRef, config: ResolvedConfig): BridgeError {
+  const resolved = formatModelRef(ref);
+  return new BridgeError(
+    "MODEL_NOT_AVAILABLE",
+    [
+      `OpenCode's default model is ${resolved}, which is not from the bridge provider "${config.defaults.provider}".`,
+      'Set `defaults.model` (for example "deepseek/deepseek-v4-flash") or `defaults.provider` in the bridge config,',
+      "or pass `model` to delegate_task or create_session.",
+    ].join(" "),
+    { details: { provider: config.defaults.provider, resolved } },
   );
 }
 

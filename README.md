@@ -466,8 +466,9 @@ Extra file: `CLAUDE_OPENCODE_CONFIG=/path/to/config.json` (highest precedence).
 ```
 
 - `defaults.model` accepts `provider/model` or a bare model id (combined with
-  `defaults.provider`). When `null`, the provider's default model from OpenCode
-  is used.
+  `defaults.provider`). When `null`, OpenCode's default model is used, but only
+  if it belongs to `defaults.provider`; otherwise the run fails with
+  `MODEL_NOT_AVAILABLE` and names the model it refused.
 - Provider credentials stay in OpenCode (`opencode auth login`) or environment
   variables; they are never duplicated in this config.
 - For auto-started servers the bridge sets `OPENCODE_PASSWORD` and

@@ -94,7 +94,7 @@ the offending fields.
 | --- | --- | --- |
 | `agent` | `deepseek-researcher` | Agent used when a tool call omits `agent`. |
 | `provider` | `deepseek` | Provider used to interpret bare model ids. |
-| `model` | `null` | `provider/model` or bare model id; `null` uses the provider's default model from OpenCode. |
+| `model` | `null` | `provider/model` or bare model id; `null` uses OpenCode's default model, and fails with `MODEL_NOT_AVAILABLE` when that model is not from `defaults.provider`. |
 
 ### `timeouts`
 

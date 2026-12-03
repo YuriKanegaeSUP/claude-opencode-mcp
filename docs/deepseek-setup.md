@@ -39,8 +39,10 @@ The bridge resolves models in this order:
 1. the `model` argument of `delegate_task` / `create_session`,
 2. the agent's configured model (project agent file or `agents.<name>.model`),
 3. `defaults.model`,
-4. the provider's default model reported by OpenCode
-   (`GET /config/providers`).
+4. OpenCode's default model (`GET /api/model/default`), only when it belongs
+   to `defaults.provider`. A default from another provider (for example an
+   OpenRouter model set in your global OpenCode config) fails with
+   `MODEL_NOT_AVAILABLE` instead of running a `deepseek-*` agent on it.
 
 To pin one:
 

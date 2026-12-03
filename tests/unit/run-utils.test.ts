@@ -68,6 +68,32 @@ describe("resolveModel", () => {
     expect(model).toEqual({ providerID: "deepseek", modelID: "deepseek-v4-pro" });
   });
 
+  it("rejects an OpenCode default from another provider", async () => {
+    await expect(
+      resolveModel(
+        fakeClient({ providerID: "openrouter", modelID: "scaledown/toolcall:free" }),
+        DEFAULT_CONFIG,
+        undefined,
+        20,
+      ),
+    ).rejects.toMatchObject({
+      code: "MODEL_NOT_AVAILABLE",
+      message: expect.stringContaining("openrouter/scaledown/toolcall:free"),
+    });
+  });
+
+  it("matches the provider case-insensitively", async () => {
+    const config = {
+      ...DEFAULT_CONFIG,
+      defaults: { ...DEFAULT_CONFIG.defaults, provider: "DeepSeek" },
+    };
+    const model = await resolveModel(
+      fakeClient({ providerID: "deepseek", modelID: "deepseek-v4-pro" }),
+      config,
+    );
+    expect(model).toEqual({ providerID: "deepseek", modelID: "deepseek-v4-pro" });
+  });
+
   it("errors when nothing is available", async () => {
     await expect(
       resolveModel(fakeClient(null), DEFAULT_CONFIG, undefined, 20),
