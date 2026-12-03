@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are asked to end each turn with a `STATUS:` line; the bridge sets the
   outcomes it observes (timeouts, failures, aborts, permission denials) (#5).
 
+### Changed
+
+- **Breaking:** a run without `model`, agent model or `defaults.model` no
+  longer falls back silently to an OpenCode default model from another
+  provider (for example `openrouter/...` for a `deepseek-*` agent). It now
+  fails with `MODEL_NOT_AVAILABLE` and names the model it refused. If you
+  relied on a non-DeepSeek OpenCode default, set `defaults.provider` (for
+  example `"anthropic"`) or `defaults.model` in the bridge config (#12).
+
 ### Fixed
 
 - `files_changed` is no longer always `0` outside a git repository. It falls
