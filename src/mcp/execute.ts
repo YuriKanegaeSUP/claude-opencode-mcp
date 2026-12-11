@@ -136,13 +136,15 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
       summaryForFindings(result),
       prepared.config.limits.summaryChars,
     );
+    // get_session returns no findings, so its stored copy keeps the whole report.
+    const storedSummary = truncate(result.summary, prepared.config.limits.summaryChars);
     const filesChanged = await countChangedFiles(session, prepared.client);
     const taskStatus = resolveTaskStatus(result, prepared.capabilities);
 
     ctx.registry.update(session.id, {
       status: runStatus(result),
       taskStatus,
-      ...(truncatedSummary.text ? { lastSummary: truncatedSummary.text } : {}),
+      ...(storedSummary.text ? { lastSummary: storedSummary.text } : {}),
       ...(result.error
         ? { lastError: { code: result.error.code, message: result.error.message } }
         : { lastError: undefined }),

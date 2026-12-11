@@ -1,3 +1,4 @@
+import { parseStatusMarker } from "../opencode/task-status.js";
 import type { Finding } from "../types/index.js";
 
 const ESCAPE = String.fromCharCode(27);
@@ -55,6 +56,8 @@ function sectionsFromMarkdown(text: string): Array<{ title: string; body: string
 }
 
 export const MAX_FINDINGS = 50;
+/** Longer titles and details are clipped, so those lines stay in the summary. */
+const MAX_FINDING_TITLE_CHARS = 500;
 
 export function extractFindings(text: string, maxFindings = MAX_FINDINGS): Finding[] {
   // A `# comment` inside a code block is not a section heading.
@@ -90,6 +93,10 @@ export function stripReportedFindings(text: string): string {
     if (rest.length === 0) {
       // Nothing is left of the section: drop its heading too.
       if (headingAt >= 0) out[headingAt] = "";
+    } else if (rest.every((line) => parseStatusMarker(line) !== null)) {
+      // The status marker is the bridge protocol, not section content.
+      if (headingAt >= 0) out[headingAt] = "";
+      out.push(...rest);
     } else if (rest.every((line) => /^\s/.test(line))) {
       // Sub-bullets explain the parent items; keep the section whole.
       out.push(...buffer.map((entry) => entry.line));
@@ -126,11 +133,13 @@ export function stripReportedFindings(text: string): string {
 
 /**
  * A line whose bullet is already in `findings`. An indented line explains its
- * parent bullet and a fenced line is not a finding.
+ * parent bullet, a fenced line is not a finding, and a line long enough to be
+ * clipped in `findings` must stay in the summary.
  */
 function reportedBullet(line: string, followUps: boolean, inFence: boolean): boolean {
   if (inFence) return false;
   if (followUps && /^\s/.test(line)) return false;
+  if (line.trim().length > MAX_FINDING_TITLE_CHARS) return false;
   return parseFindingLine(line, followUps) !== null;
 }
 
@@ -213,7 +222,7 @@ function parseFindingLine(rawLine: string, acceptPlain: boolean): Finding | null
 
   return {
     ...(severity ? { severity } : {}),
-    title: title.slice(0, 500),
+    title: title.slice(0, MAX_FINDING_TITLE_CHARS),
     ...(detail ? { detail: detail.slice(0, 2000) } : {}),
     ...(location.file ? { file: location.file } : {}),
     ...(location.lineNumber !== undefined && !Number.isNaN(location.lineNumber)

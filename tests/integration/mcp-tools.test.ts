@@ -231,8 +231,14 @@ describe("delegate_task", () => {
     ]);
     expect(result.summary).toContain("Added retry handling.");
     expect(result.summary).toContain("## Verification");
+    expect(result.summary).not.toContain("## Follow-ups");
     expect(result.summary).not.toContain("Cover the timeout path");
     expect(result.summary).not.toContain("Add a test for the retry budget");
+
+    const session = parse(
+      await client.callTool({ name: "get_session", arguments: { session_id: result.session_id } }),
+    );
+    expect(session.last_summary).toContain("Cover the timeout path");
   });
 
   it("rejects unknown agents with AGENT_NOT_FOUND", async () => {

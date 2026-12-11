@@ -148,8 +148,15 @@ describe("stripReportedFindings", () => {
     expect(result).toContain("## Summary");
     expect(result).toContain("Added retries.");
     expect(result).toContain("STATUS: completed");
+    expect(result).not.toContain("## Follow-ups");
     expect(result).not.toContain("Cover the timeout path");
     expect(result).not.toContain("Add a test");
+  });
+
+  it("keeps a bullet that findings would clip", () => {
+    const long = `- ${"x".repeat(600)}`;
+    const text = ["## Follow-ups", long].join("\n");
+    expect(stripReportedFindings(text)).toBe(text);
   });
 
   it("leaves bullets the extractor rejected in place", () => {

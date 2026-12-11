@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config. Allow them globally (`isolation.mcp.allow`, `isolation.skills.allow`,
   or `enabled: true` for all) or per agent (`agents.<name>.isolation`).
   `list_agents` reports `mcp` and `skills` per agent (#10).
-- `commands_run_count` on `delegate_task` and `send_message` results counts the
-  shell commands the agent ran in that call; the commands themselves come back
-  only with `verbose: true`, as `commands_run` (#15).
+- **Breaking:** `delegate_task` and `send_message` no longer return
+  `commands_run` by default: results carry `commands_run_count`, and the
+  commands themselves come back only with `verbose: true` (#15).
 - `security.denyBroadKill` (default `true`) denies `pkill`, `killall`,
   `fuser -k`, `kill -1`/`kill 0` and `kill` fed by `xargs` or command
   substitution (best effort; `kill $(cat *.pid)` stays allowed). Independently
