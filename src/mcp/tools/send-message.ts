@@ -34,6 +34,12 @@ export function registerSendMessage(server: McpServer, ctx: AppContext): void {
           .describe(
             "Grant (true) or revoke (false) shell commands from this message onward. Omit to keep the session's current level.",
           ),
+        verbose: z
+          .boolean()
+          .optional()
+          .describe(
+            "Include the full list of shell commands the agent ran (commands_run). Default: only commands_run_count.",
+          ),
       },
       annotations: { openWorldHint: true },
     },
@@ -43,6 +49,7 @@ export function registerSendMessage(server: McpServer, ctx: AppContext): void {
         message: string;
         allow_edits?: boolean;
         allow_bash?: boolean;
+        verbose?: boolean;
       },
       extra: ToolExtra,
     ) => {
@@ -88,6 +95,7 @@ export function registerSendMessage(server: McpServer, ctx: AppContext): void {
           timeoutMs,
           extra,
           requestId: rid,
+          ...(args.verbose ? { verbose: true } : {}),
         });
         return jsonResult(result, { isError: result.status !== "completed" });
       } catch (error) {

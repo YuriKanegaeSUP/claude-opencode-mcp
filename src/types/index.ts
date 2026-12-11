@@ -83,8 +83,10 @@ export interface DelegateResult {
   findings: Finding[];
   /** Files changed in the session so far; null when it cannot be determined. */
   files_changed: number | null;
-  /** Shell commands the agent ran in this run, oldest first (last 100, each clipped). */
-  commands_run: string[];
+  /** How many shell commands the agent ran in this run. */
+  commands_run_count: number;
+  /** Shell commands the agent ran in this run, oldest first; only with `verbose: true`. */
+  commands_run?: string[];
   duration_ms: number;
   truncated: boolean;
   error?: { code: string; message: string; details?: Record<string, unknown> };

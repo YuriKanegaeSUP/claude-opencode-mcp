@@ -84,7 +84,8 @@ every delegated message, and asks agents to finish with a structured response:
 - `## Findings` for review agents, using
   `- [severity: high] Title (path/to/file:42) — detail` so findings come back
   as structured JSON
-- `## Changes`, `## Verification`, `## Follow-ups` for coder agents
+- `## Verification`, `## Follow-ups` alongside `## Summary` for coder agents;
+  the changed-file list is left to `get_diff`
 
 Keep custom prompts aligned with that contract: the orchestrator depends on the
 structure.

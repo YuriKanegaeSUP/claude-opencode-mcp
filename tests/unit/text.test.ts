@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { extractFindings, oneLine, stripAnsi, truncate } from "../../src/util/text.js";
+import {
+  extractFindings,
+  oneLine,
+  stripAnsi,
+  stripReportedFindings,
+  truncate,
+} from "../../src/util/text.js";
 
 describe("truncate", () => {
   it("returns text unchanged when it fits", () => {
@@ -123,5 +129,62 @@ describe("extractFindings", () => {
 
   it("returns empty when there is no findings section", () => {
     expect(extractFindings("## Summary\nEverything is fine.\n")).toEqual([]);
+  });
+});
+
+describe("stripReportedFindings", () => {
+  it("drops the bullets and heading that now travel in findings", () => {
+    const text = [
+      "## Summary",
+      "Added retries.",
+      "",
+      "## Follow-ups",
+      "- Cover the timeout path",
+      "- Add a test",
+      "",
+      "STATUS: completed",
+    ].join("\n");
+    const result = stripReportedFindings(text);
+    expect(result).toContain("## Summary");
+    expect(result).toContain("Added retries.");
+    expect(result).toContain("STATUS: completed");
+    expect(result).not.toContain("Cover the timeout path");
+    expect(result).not.toContain("Add a test");
+  });
+
+  it("leaves bullets the extractor rejected in place", () => {
+    const text = ["## Findings", "- [high] RCE (x.ts:1)", "- All good elsewhere"].join("\n");
+    expect(stripReportedFindings(text)).toBe("## Findings\n- All good elsewhere");
+  });
+
+  it("keeps a section whose sub-bullets explain its items", () => {
+    const text = ["## Follow-ups", "- Add tests", "  - for scoring"].join("\n");
+    expect(stripReportedFindings(text)).toBe(text);
+  });
+
+  it("keeps fenced content out of the findings and in the summary", () => {
+    const text = [
+      "## Follow-ups",
+      "- Add tests",
+      "```yaml",
+      "# follow-ups",
+      "- name: build",
+      "```",
+    ].join("\n");
+    const result = stripReportedFindings(text);
+    expect(result).not.toContain("- Add tests");
+    expect(result).toContain("- name: build");
+  });
+
+  it("keeps a second findings section that extraction does not read", () => {
+    const text = [
+      "## Findings",
+      "- [high] First (a.ts:1)",
+      "## Findings",
+      "- [low] Second (b.ts:2)",
+    ].join("\n");
+    const result = stripReportedFindings(text);
+    expect(result).not.toContain("First");
+    expect(result).toContain("- [low] Second (b.ts:2)");
   });
 });

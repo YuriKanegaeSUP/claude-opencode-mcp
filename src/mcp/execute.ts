@@ -13,7 +13,7 @@ import { resolveTaskStatus } from "../opencode/task-status.js";
 import type { AgentSession, DelegateResult, OpenCodeFileDiff, RunResult } from "../types/index.js";
 import { diffSinceBaseline, type GitBaseline } from "../util/git.js";
 import type { Logger } from "../util/logger.js";
-import { truncate } from "../util/text.js";
+import { MAX_FINDINGS, stripReportedFindings, truncate } from "../util/text.js";
 import { createProgressReporter, type ToolExtra } from "./tool-utils.js";
 
 export interface AppContext {
@@ -41,6 +41,8 @@ export interface ExecuteRunInput {
   timeoutMs: number;
   extra: ToolExtra;
   requestId: string;
+  /** Include the full shell command list in the result. */
+  verbose?: boolean;
 }
 
 /**
@@ -92,6 +94,14 @@ function runStatus(result: RunResult): AgentSession["status"] {
   return "failed";
 }
 
+/** Summary without the items that already travel in `findings`. */
+function summaryForFindings(result: RunResult): string {
+  // With the cap reached, stripping would drop items the array does not carry.
+  return result.findings.length < MAX_FINDINGS
+    ? stripReportedFindings(result.summary)
+    : result.summary;
+}
+
 export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promise<DelegateResult> {
   const { prepared, session } = input;
   const progress = createProgressReporter(input.extra, ctx.logger, input.requestId);
@@ -122,7 +132,10 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
       logger: runLogger,
     });
 
-    const truncatedSummary = truncate(result.summary, prepared.config.limits.summaryChars);
+    const truncatedSummary = truncate(
+      summaryForFindings(result),
+      prepared.config.limits.summaryChars,
+    );
     const filesChanged = await countChangedFiles(session, prepared.client);
     const taskStatus = resolveTaskStatus(result, prepared.capabilities);
 
@@ -145,6 +158,7 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
       findings: result.findings.length,
     });
 
+    const commands = result.commands ?? [];
     return {
       status: result.status,
       task_status: taskStatus,
@@ -155,7 +169,8 @@ export async function executeRun(ctx: AppContext, input: ExecuteRunInput): Promi
       summary: truncatedSummary.text,
       findings: result.findings,
       files_changed: filesChanged,
-      commands_run: result.commands ?? [],
+      commands_run_count: commands.length,
+      ...(input.verbose ? { commands_run: commands } : {}),
       duration_ms: result.durationMs,
       truncated: truncatedSummary.truncated,
       ...(result.error
