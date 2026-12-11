@@ -1,3 +1,4 @@
+import { parseStatusMarker } from "../opencode/task-status.js";
 import type { Finding } from "../types/index.js";
 
 const ESCAPE = String.fromCharCode(27);
@@ -54,7 +55,11 @@ function sectionsFromMarkdown(text: string): Array<{ title: string; body: string
   return sections;
 }
 
-export function extractFindings(text: string, maxFindings = 50): Finding[] {
+export const MAX_FINDINGS = 50;
+/** Longer titles and details are clipped, so those lines stay in the summary. */
+const MAX_FINDING_TITLE_CHARS = 500;
+
+export function extractFindings(text: string, maxFindings = MAX_FINDINGS): Finding[] {
   // A `# comment` inside a code block is not a section heading.
   const sections = sectionsFromMarkdown(text.replace(CODE_FENCE, ""));
   const findingsSection = sections.find((section) => FINDINGS_TITLE.test(section.title));
@@ -63,6 +68,79 @@ export function extractFindings(text: string, maxFindings = 50): Finding[] {
   const findings = findingsSection ? bulletFindings(findingsSection.body, false) : [];
   for (const section of followUps) findings.push(...bulletFindings(section.body, true));
   return findings.slice(0, maxFindings);
+}
+
+/**
+ * Remove the report bullets that `findings` already carries, so the
+ * orchestrator does not read the same items twice. A section that also holds
+ * text the findings array cannot carry (prose, sub-bullet detail, code) is
+ * left intact.
+ * shortcut: mirrors `extractFindings` (first findings section only), so call it
+ * only when the extraction was not capped by `MAX_FINDINGS`.
+ */
+export function stripReportedFindings(text: string): string {
+  const out: string[] = [];
+  let buffer: Array<{ line: string; reported: boolean }> | null = null;
+  let headingAt = -1;
+  let followUps = false;
+  let inFence = false;
+  let findingsSectionUsed = false;
+
+  const flush = () => {
+    if (buffer === null) return;
+    const kept = buffer.filter((entry) => !entry.reported).map((entry) => entry.line);
+    const rest = kept.filter((line) => line.trim());
+    if (rest.length === 0) {
+      // Nothing is left of the section: drop its heading too.
+      if (headingAt >= 0) out[headingAt] = "";
+    } else if (rest.every((line) => parseStatusMarker(line) !== null)) {
+      // The status marker is the bridge protocol, not section content.
+      if (headingAt >= 0) out[headingAt] = "";
+      out.push(...rest);
+    } else if (rest.every((line) => /^\s/.test(line))) {
+      // Sub-bullets explain the parent items; keep the section whole.
+      out.push(...buffer.map((entry) => entry.line));
+    } else {
+      out.push(...kept);
+    }
+    buffer = null;
+  };
+
+  for (const line of text.split("\n")) {
+    const fence = /^(```|~~~)/.test(line);
+    if (fence) inFence = !inFence;
+    const heading = fence || inFence ? null : line.match(/^#{1,6}\s+(.+?)\s*$/);
+    if (heading) {
+      flush();
+      const title = heading[1] ?? "";
+      followUps = FOLLOW_UPS_TITLE.test(title);
+      const findings = !followUps && FINDINGS_TITLE.test(title) && !findingsSectionUsed;
+      if (findings) findingsSectionUsed = true;
+      out.push(line);
+      headingAt = out.length - 1;
+      if (followUps || findings) buffer = [];
+      continue;
+    }
+    if (buffer) {
+      buffer.push({ line, reported: reportedBullet(line, followUps, inFence) });
+      continue;
+    }
+    out.push(line);
+  }
+  flush();
+  return out.join("\n");
+}
+
+/**
+ * A line whose bullet is already in `findings`. An indented line explains its
+ * parent bullet, a fenced line is not a finding, and a line long enough to be
+ * clipped in `findings` must stay in the summary.
+ */
+function reportedBullet(line: string, followUps: boolean, inFence: boolean): boolean {
+  if (inFence) return false;
+  if (followUps && /^\s/.test(line)) return false;
+  if (line.trim().length > MAX_FINDING_TITLE_CHARS) return false;
+  return parseFindingLine(line, followUps) !== null;
 }
 
 function bulletFindings(body: string, followUps: boolean): Finding[] {
@@ -144,7 +222,7 @@ function parseFindingLine(rawLine: string, acceptPlain: boolean): Finding | null
 
   return {
     ...(severity ? { severity } : {}),
-    title: title.slice(0, 500),
+    title: title.slice(0, MAX_FINDING_TITLE_CHARS),
     ...(detail ? { detail: detail.slice(0, 2000) } : {}),
     ...(location.file ? { file: location.file } : {}),
     ...(location.lineNumber !== undefined && !Number.isNaN(location.lineNumber)

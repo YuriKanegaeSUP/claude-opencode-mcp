@@ -198,6 +198,49 @@ describe("delegate_task", () => {
     expect(result.findings[0].file).toBe("src/web/form.ts");
   });
 
+  it("does not repeat in the summary the items returned as findings", async () => {
+    await setupApp({
+      fakeOptions: {
+        onPrompt: () => ({
+          text: [
+            "## Summary",
+            "Added retry handling.",
+            "",
+            "## Verification",
+            "- `pnpm test` — pass",
+            "",
+            "## Follow-ups",
+            "- Cover the timeout path",
+            "- Add a test for the retry budget",
+            "",
+            "STATUS: completed",
+          ].join("\n"),
+        }),
+      },
+    });
+    const workspace = await tempDir();
+    const result = parse(
+      await client.callTool({
+        name: "delegate_task",
+        arguments: { cwd: workspace, agent: "deepseek-coder", task: "Add retries" },
+      }),
+    );
+    expect(result.findings.map((finding: { title: string }) => finding.title)).toEqual([
+      "Cover the timeout path",
+      "Add a test for the retry budget",
+    ]);
+    expect(result.summary).toContain("Added retry handling.");
+    expect(result.summary).toContain("## Verification");
+    expect(result.summary).not.toContain("## Follow-ups");
+    expect(result.summary).not.toContain("Cover the timeout path");
+    expect(result.summary).not.toContain("Add a test for the retry budget");
+
+    const session = parse(
+      await client.callTool({ name: "get_session", arguments: { session_id: result.session_id } }),
+    );
+    expect(session.last_summary).toContain("Cover the timeout path");
+  });
+
   it("rejects unknown agents with AGENT_NOT_FOUND", async () => {
     await setupApp({});
     const workspace = await tempDir();
@@ -595,7 +638,7 @@ describe("get_diff", () => {
     expect(diff.diff).toContain("+export const a = 2;");
   });
 
-  it("returns the shell commands the agent ran and asks it to stop only its own processes", async () => {
+  it("returns a command count by default and the commands with verbose", async () => {
     let prompt = "";
     await setupApp({
       fakeOptions: {
@@ -619,8 +662,17 @@ describe("get_diff", () => {
         arguments: { cwd: workspace, agent: "deepseek-coder", task: "Test in a browser" },
       }),
     );
-    expect(delegated.commands_run).toEqual(["python3 -m http.server 8765 &", "kill 4242"]);
+    expect(delegated.commands_run_count).toBe(2);
+    expect(delegated.commands_run).toBeUndefined();
     expect(prompt).toContain("Only stop processes you started");
+
+    const verbose = parse(
+      await client.callTool({
+        name: "send_message",
+        arguments: { session_id: delegated.session_id, message: "again", verbose: true },
+      }),
+    );
+    expect(verbose.commands_run).toEqual(["python3 -m http.server 8765 &", "kill 4242"]);
   });
 
   it("counts files from edit tool calls when the workspace is not a git repo", async () => {

@@ -15,7 +15,7 @@ export const DELEGATE_TASK_DESCRIPTION = [
   "The agent explores the repository itself and returns a concise summary plus structured findings.",
   "Every agent can be granted or denied edits and shell access per call with allow_edits / allow_bash;",
   "grants still enforce the bridge security policy (sensitive-file protection for edits, no git history changes for shell).",
-  "Returns { status, task_status, session_id, summary, findings, files_changed, commands_run }; files_changed is null when it cannot be determined; commands_run lists the shell commands the agent ran. task_status says where the task stands (awaiting_input, awaiting_permission, in_progress, completed, failed, aborted, timed_out, blocked_by_policy, unknown).",
+  "Returns { status, task_status, session_id, summary, findings, files_changed, commands_run_count, duration_ms, truncated, error? }; files_changed is null when it cannot be determined; commands_run_count counts the shell commands the agent ran (pass verbose: true to get the commands themselves). task_status says where the task stands (awaiting_input, awaiting_permission, in_progress, completed, failed, aborted, timed_out, blocked_by_policy, unknown).",
 ].join(" ");
 
 export function registerDelegateTask(server: McpServer, ctx: AppContext): void {
@@ -73,6 +73,12 @@ export function registerDelegateTask(server: McpServer, ctx: AppContext): void {
           .describe(
             "Grant (true) or revoke (false) shell commands for this call. Omit to use the agent's default.",
           ),
+        verbose: z
+          .boolean()
+          .optional()
+          .describe(
+            "Include the full list of shell commands the agent ran (commands_run). Default: only commands_run_count.",
+          ),
       },
       annotations: { openWorldHint: true },
     },
@@ -86,6 +92,7 @@ export function registerDelegateTask(server: McpServer, ctx: AppContext): void {
         timeout?: number;
         allow_edits?: boolean;
         allow_bash?: boolean;
+        verbose?: boolean;
       },
       extra: ToolExtra,
     ) => {
@@ -127,6 +134,7 @@ export function registerDelegateTask(server: McpServer, ctx: AppContext): void {
           timeoutMs,
           extra,
           requestId: rid,
+          ...(args.verbose ? { verbose: true } : {}),
         });
         return jsonResult(result, { isError: result.status !== "completed" });
       } catch (error) {

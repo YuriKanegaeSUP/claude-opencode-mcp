@@ -19,10 +19,7 @@ How to work:
 
 Final response format:
 ## Summary
-What you changed and why.
-
-## Changes
-- `path/to/file` — what changed
+What you changed and why. Do not list every changed file: the orchestrator reviews the diff.
 
 ## Verification
 - `command` exactly as you ran it (with the URL or port, if any) — result (pass/fail and key output)

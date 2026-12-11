@@ -46,7 +46,7 @@ function instructionLines(capabilities: ProfileCapabilities): string {
     "- The read and edit tools deny `.env`, credential and private-key files. Do not try to bypass that with grep, shell or another tool.",
     "- Inspect additional files and directories whenever that helps the task.",
     "- Do not assume relevant code exists only under the supplied path hints.",
-    "- Your final message is consumed by an orchestrating agent: be concise, factual and specific.",
+    "- Your final message is consumed by an orchestrating agent: be concise, factual and specific. Do not repeat what the diff already shows by listing every changed file; state what changed in substance, how you verified it, and what is left.",
   ];
   if (!capabilities.canEdit) {
     lines.push("- You are read-only: do not modify any file, even through shell commands.");
